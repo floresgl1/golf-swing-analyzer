@@ -766,7 +766,7 @@ class _NoCameraMessage extends StatelessWidget {
       padding: EdgeInsets.all(24),
       child: Center(
         child: Text(
-          'No camera found. Fore Swing needs a camera to record your swing.',
+          'No camera found. RangeRep needs a camera to record your swing.',
           textAlign: TextAlign.center,
         ),
       ),

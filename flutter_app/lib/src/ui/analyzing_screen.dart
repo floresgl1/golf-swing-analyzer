@@ -11,6 +11,7 @@ import '../analysis/rejection_log.dart';
 import '../analysis/swing_history.dart';
 import '../analysis/swing_history_store.dart';
 import '../models/drill.dart';
+import '../services/beta_metrics.dart';
 import '../services/clip_store.dart';
 import '../services/swing_analyzer.dart';
 import 'report_screen.dart';
@@ -143,6 +144,7 @@ class _AnalyzingScreenState extends State<AnalyzingScreen> {
       // copy, so there is only ever one of a ~50 MB file on the phone.
       clip = await _retainClip();
 
+      BetaMetrics.instance.count(BetaEvent.started);
       final analysis = await _analyzer.analyze(
         clip?.path ?? widget.videoPath,
         targeting: widget.targeting,
@@ -181,6 +183,7 @@ class _AnalyzingScreenState extends State<AnalyzingScreen> {
       }
 
       if (!mounted) return;
+      BetaMetrics.instance.count(BetaEvent.completed);
       Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(
           builder: (_) => ReportScreen(
@@ -195,9 +198,11 @@ class _AnalyzingScreenState extends State<AnalyzingScreen> {
       // Keep the clip and everything measured from it. The golfer has already
       // been told this was not a usable swing; the corpus still wants it,
       // because a gate whose rejections are never recorded cannot be measured.
+      BetaMetrics.instance.count(BetaEvent.failed);
       await _logRejection(e, clip?.name);
       if (mounted) setState(() => _error = e.message);
     } catch (e) {
+      BetaMetrics.instance.count(BetaEvent.failed);
       if (mounted) setState(() => _error = 'Analysis failed: $e');
     }
   }
