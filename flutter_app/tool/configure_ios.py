@@ -59,7 +59,7 @@ BUNDLE_ID = "io.github.floresgl1.golfSwingAnalyzer"
 # derives them from the package name and gets a different answer than the App
 # Store listing: measured against the pinned SDK, the generated plist carries
 # CFBundleDisplayName "Golf Swing Analyzer" and CFBundleName
-# "golf_swing_analyzer", while the app is listed as "Fore Swing". A golfer who
+# "golf_swing_analyzer", while the app is listed as "RangeRep". A golfer who
 # installs from TestFlight would find an icon that does not match the name they
 # tapped to get it. CFBundleName is also over Apple's 15-character guidance in
 # its generated form.
@@ -70,7 +70,7 @@ BUNDLE_ID = "io.github.floresgl1.golfSwingAnalyzer"
 # not to a plist patcher.
 DISPLAY_NAME_KEY = "CFBundleDisplayName"
 BUNDLE_NAME_KEY = "CFBundleName"
-APP_DISPLAY_NAME = "Fore Swing"
+APP_DISPLAY_NAME = "RangeRep"
 
 # TestFlight asks an export-compliance question on every build unless the answer
 # is declared here. False is a statement that the app uses no non-exempt

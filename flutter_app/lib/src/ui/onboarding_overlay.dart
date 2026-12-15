@@ -61,10 +61,10 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
                   _OnboardingPage(
                     icon: Icons.sports_golf,
                     iconColor: sc.focus,
-                    title: 'Fore Swing',
+                    title: 'RangeRep',
                     body: 'Film your swing, see what\'s going on. '
-                        'Four faults, right on your phone — nothing leaves '
-                        'the device.',
+                        'Your clips stay on your phone. Optional anonymous '
+                        'beta counts are available in Profile.',
                   ),
                   _OnboardingPage(
                     icon: Icons.videocam_outlined,

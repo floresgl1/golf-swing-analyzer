@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'src/analysis/participant.dart';
 import 'src/models/drill.dart';
+import 'src/services/beta_metrics.dart';
 import 'src/services/drill_library_loader.dart';
 import 'src/ui/home_shell.dart';
 import 'src/ui/theme/app_theme.dart';
@@ -31,6 +32,7 @@ Future<void> main() async {
   Participant participant;
   try {
     final dir = await getApplicationDocumentsDirectory();
+    await BetaMetrics.instance.load(File(p.join(dir.path, 'beta_metrics.txt')));
     participantStore =
         ParticipantStore(File(p.join(dir.path, 'participant.json')));
     participant = await participantStore.loadOrCreate();
@@ -74,7 +76,7 @@ class GolfSwingApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Fore Swing',
+      title: 'RangeRep',
       debugShowCheckedModeBanner: false,
       theme: appTheme,
       darkTheme: appTheme,

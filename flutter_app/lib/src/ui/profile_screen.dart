@@ -5,6 +5,7 @@ import '../analysis/faults.dart' show faultIds, faultLabels;
 import '../analysis/measurement_basis.dart' show appVersion;
 import '../analysis/participant.dart';
 import '../analysis/swing_history.dart';
+import '../services/beta_metrics.dart';
 import '../services/clip_store.dart';
 import '../services/corpus_export.dart';
 import 'theme/app_theme.dart';
@@ -38,6 +39,23 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
+  bool _savingMetrics = false;
+
+  Future<void> _changeMetrics(bool value) async {
+    setState(() => _savingMetrics = true);
+    try {
+      await BetaMetrics.instance.setEnabled(value);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save this setting. Please retry.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingMetrics = false);
+    }
+  }
+
   late Participant _participant = widget.participant;
 
   @override
@@ -258,6 +276,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
       body: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: [
+          if (BetaMetrics.instance.available)
+            SwitchListTile(
+              title: const Text('Share anonymous beta counts'),
+              subtitle: const Text(
+                'Help RangeRep count analysis attempts, failures, reports and '
+                'return days via PostHog. No clips, measurements or golfer IDs. '
+                'Turn off anytime to stop sharing and reset local counts.',
+              ),
+              value: BetaMetrics.instance.enabled,
+              onChanged: _savingMetrics ? null : _changeMetrics,
+            ),
           if (widget.store == null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -280,7 +309,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: Text(
               _clips == null
                   ? 'Every swing you record is kept on this phone. '
-                      'Nothing is uploaded.'
+                      'Recordings stay local unless you share them.'
                   : '$_clipCount recording${_clipCount == 1 ? '' : 's'}, '
                       '${formatClipBytes(_clipBytes)}. '
                       'Tap one to open it in Photos for frame-by-frame playback.',
@@ -506,8 +535,8 @@ class _DiagnosticsSection extends StatelessWidget {
           Gap.sm,
           Text(
             appVersion.contains('+')
-                ? 'Fore Swing ${appVersion.split('+').first} · build ${appVersion.split('+').last}'
-                : 'Fore Swing $appVersion',
+                ? 'RangeRep ${appVersion.split('+').first} · build ${appVersion.split('+').last}'
+                : 'RangeRep $appVersion',
             style: muted,
           ),
         ],
