@@ -136,11 +136,11 @@ class CorpusExporter {
         '${now.day.toString().padLeft(2, '0')}';
     final zipName = 'swing_export_$stamp.zip';
     final zipFile = File(p.join(dir.path, zipName));
-    await zipFile.writeAsBytes(zipBytes!);
+    await zipFile.writeAsBytes(zipBytes);
 
     try {
       await Share.shareXFiles(
-        [XFile(zipFile.path, mimeType: 'application/zip')],
+        [XFile(zipFile.path, mimeType: mimeTypeForCorpusFile(zipName))],
         subject: 'Swing data export',
         text: 'Swing history export'
             '${count == null ? '' : ' — $count swing${count == 1 ? '' : 's'}'}.',
@@ -177,3 +177,11 @@ class CorpusExporter {
     }
   }
 }
+
+/// Shared type mapping for the current zip and legacy single-file exports.
+String mimeTypeForCorpusFile(String name) => switch (p.extension(name)) {
+      '.zip' => 'application/zip',
+      '.json' => 'application/json',
+      '.jsonl' => 'text/plain',
+      _ => 'application/octet-stream',
+    };

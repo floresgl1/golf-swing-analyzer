@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../analysis/faults.dart' show faultIds, faultLabels;
 import '../analysis/measurement_basis.dart' show appVersion;
 import '../analysis/participant.dart';
 import '../analysis/swing_history.dart';
@@ -48,7 +47,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not save this setting. Please retry.')),
+          const SnackBar(
+              content: Text('Could not save this setting. Please retry.')),
         );
       }
     } finally {
@@ -76,9 +76,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   List<StoredClip>? _clips;
   bool _deletingClips = false;
 
-  /// Anchors each clip's share popover to the button that opened it.
-  final Map<String, GlobalKey> _clipKeys = {};
-
   int get _clipCount => _clips?.length ?? 0;
   int get _clipBytes =>
       _clips?.fold<int>(0, (sum, c) => sum + c.sizeBytes) ?? 0;
@@ -98,31 +95,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     } catch (_) {
       // Leave it unknown rather than claiming zero.
       if (mounted) setState(() => _clips = null);
-    }
-  }
-
-  /// Share one clip, anchored to its own button.
-  ///
-  /// This exists because the Files route did not reach the golfer: the app
-  /// correctly reported "3 recordings, 18 MB" while the folder could not be
-  /// found in Files. Sharing to Photos gives a frame-accurate scrubber, which
-  /// is what reading a swing's timings actually needs.
-  Future<void> _shareClip(StoredClip clip) async {
-    final box = _clipKeys[clip.name]?.currentContext?.findRenderObject()
-        as RenderBox?;
-    final origin = shareOriginOrFallback(
-      box == null
-          ? null
-          : box.localToGlobal(Offset.zero) & box.size,
-      MediaQuery.of(context).size,
-    );
-    try {
-      await shareClip(clip, origin: origin);
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not share ${clip.name}: $error')),
-      );
     }
   }
 
@@ -276,6 +248,38 @@ class _ProfileScreenState extends State<ProfileScreen> {
       body: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: [
+          ListTile(
+              title: const Text('Playing hand'),
+              subtitle: const Text('Used to track your lead wrist'),
+              trailing: DropdownButton<Handedness>(
+                  value: _participant.handedness ?? Handedness.right,
+                  items: const [
+                    DropdownMenuItem(
+                        value: Handedness.right, child: Text('Right')),
+                    DropdownMenuItem(
+                        value: Handedness.left, child: Text('Left'))
+                  ],
+                  onChanged: widget.store == null
+                      ? null
+                      : (hand) async {
+                          if (hand == null) return;
+                          try {
+                            final updated =
+                                await widget.store!.setHandedness(hand);
+                            if (!mounted) return;
+                            setState(() => _participant = updated);
+                            widget.onParticipantChanged?.call(updated);
+                          } catch (_) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                      content: Text(
+                                          'Could not save hand preference.')));
+                            }
+                          }
+                        })),
+          const Divider(),
+          const ListTile(title: Text('Privacy')),
           if (BetaMetrics.instance.available)
             SwitchListTile(
               title: const Text('Share anonymous beta counts'),
@@ -302,7 +306,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           // -----------------------------------------------------------------
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Text('Recordings', style: theme.textTheme.titleMedium),
+            child: Text('Video storage', style: theme.textTheme.titleMedium),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -312,23 +316,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       'Recordings stay local unless you share them.'
                   : '$_clipCount recording${_clipCount == 1 ? '' : 's'}, '
                       '${formatClipBytes(_clipBytes)}. '
-                      'Tap one to open it in Photos for frame-by-frame playback.',
+                      'View or share clips in Library.',
               style: theme.textTheme.bodySmall,
             ),
           ),
-          for (final clip in _clips ?? const <StoredClip>[])
-            ListTile(
-              key: _clipKeys.putIfAbsent(clip.name, GlobalKey.new),
-              dense: true,
-              leading: const Icon(Icons.movie_outlined),
-              title: Text(clip.name, style: theme.textTheme.bodyMedium),
-              subtitle: Text(formatClipBytes(clip.sizeBytes)),
-              trailing: const Icon(Icons.ios_share),
-              onTap: () => _shareClip(clip),
-            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: Row(
+            child: Wrap(
+              runSpacing: 8,
               children: [
                 OutlinedButton.icon(
                   onPressed:
@@ -342,8 +337,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   key: _exportButtonKey,
                   onPressed: _exporting ? null : _export,
                   icon: const Icon(Icons.ios_share),
-                  label:
-                      Text(_exporting ? 'Preparing…' : 'Export swing data'),
+                  label: Text(_exporting ? 'Preparing…' : 'Export swing data'),
                 ),
               ],
             ),
@@ -409,7 +403,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: DropdownButtonFormField<String>(
-                      value: _participant.calibrationFault ?? faultIds.first,
+                      initialValue:
+                          _participant.calibrationFault ?? faultIds.first,
                       decoration: const InputDecoration(
                         labelText: 'Fault to exaggerate',
                         border: OutlineInputBorder(),
@@ -534,9 +529,7 @@ class _DiagnosticsSection extends StatelessWidget {
           ),
           Gap.sm,
           Text(
-            appVersion.contains('+')
-                ? 'RangeRep ${appVersion.split('+').first} · build ${appVersion.split('+').last}'
-                : 'RangeRep $appVersion',
+            'RangeRep ${appVersion.split("+").first}',
             style: muted,
           ),
         ],

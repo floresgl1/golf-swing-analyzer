@@ -1,5 +1,3 @@
-import 'dart:ui' show FontFeature;
-
 import 'package:flutter/material.dart';
 
 // ---------------------------------------------------------------------------
@@ -15,28 +13,29 @@ final ThemeData appTheme = _buildDarkTheme();
 
 // -- Palette constants ------------------------------------------------------
 
-const _canvas = Color(0xFF0F1518);
-const _surface = Color(0xFF1A201E);
-const _surfaceElevated = Color(0xFF212825);
-const _primary = Color(0xFFC8943D);
-const _onPrimary = Color(0xFF0F1518);
-const _onSurface = Color(0xFFE8E0D4);
-const _secondary = Color(0xFF9B9488);
+const _canvas = Color(0xFF0A1B17);
+const _surface = Color(0xFF16342C);
+const _surfaceElevated = Color(0xFF25483E);
+const _primary = Color(0xFFDCFF78);
+const _onPrimary = Color(0xFF0A1B17);
+const _onSurface = Color(0xFFF4F7EC);
+const _secondary = Color(0xFFB9CEC4);
 const _divider = Color(0xFF2A302D);
 
 // -- Theme construction -----------------------------------------------------
 
 ThemeData _buildDarkTheme() {
-  final colorScheme = ColorScheme(
+  const colorScheme = ColorScheme(
     brightness: Brightness.dark,
     primary: _primary,
     onPrimary: _onPrimary,
     secondary: _secondary,
     onSecondary: _onPrimary,
-    error: const Color(0xFFCF6679),
+    error: Color(0xFFCF6679),
     onError: Colors.black, // justified: Material default error contrast pair
     surface: _surface,
     onSurface: _onSurface,
+    onSurfaceVariant: _secondary,
     surfaceContainerHighest: _surfaceElevated,
     outline: _divider,
     shadow: Colors.black, // justified: shadow color is inherently opaque black
@@ -124,7 +123,7 @@ class SwingColors extends ThemeExtension<SwingColors> {
   static const _instance = SwingColors(
     flagged: Color(0xFFF5A623),
     notSeen: Color(0xFF6B7280),
-    focus: Color(0xFFC8943D),
+    focus: Color(0xFFDCFF78),
     scrim: Color(0xD90F1518), // 85 % opacity
     onScrim: Color(0xFFF0E6D3),
     drillBeginner: Color(0xFF5B8C5A),

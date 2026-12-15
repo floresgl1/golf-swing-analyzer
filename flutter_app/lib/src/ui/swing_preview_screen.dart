@@ -1,4 +1,7 @@
 import 'dart:io';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/return_code.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
@@ -14,13 +17,13 @@ import 'theme/app_theme.dart';
 /// waiting 10–15 seconds for the pipeline. If it's a bad take they tap
 /// "Record again" and skip the wait entirely.
 ///
-/// This is NOT a frame-level trimmer — the stance-bounded localization handles
-/// finding the swing in a long clip. This catches the cases where the camera
-/// moved, the golfer was out of frame, or they just want to try again.
+/// A one-to-twelve-second selection narrows the phase search. Imports are
+/// transcoded to a fresh temporary file before the clip store takes ownership.
 class SwingPreviewScreen extends StatefulWidget {
   const SwingPreviewScreen({
     super.key,
     required this.videoPath,
+    this.imported = false,
     required this.drills,
     required this.handedness,
     required this.participantId,
@@ -31,6 +34,7 @@ class SwingPreviewScreen extends StatefulWidget {
   });
 
   final String videoPath;
+  final bool imported;
   final List<Drill> drills;
   final Handedness handedness;
   final String participantId;
@@ -47,6 +51,8 @@ class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
   late final VideoPlayerController _controller;
   bool _initialized = false;
   bool _error = false;
+  bool _working = false;
+  RangeValues? _window;
 
   @override
   void initState() {
@@ -54,6 +60,8 @@ class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
     _controller = VideoPlayerController.file(File(widget.videoPath));
     _controller.initialize().then((_) {
       if (!mounted) return;
+      final ms = _controller.value.duration.inMilliseconds.toDouble();
+      if (ms > 1000) _window = RangeValues(0, ms.clamp(0, 12000).toDouble());
       _controller.setLooping(true);
       _controller.play();
       setState(() => _initialized = true);
@@ -65,7 +73,14 @@ class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
   }
 
   void _onPlayback() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final w = _window;
+    if (w != null &&
+        _controller.value.isPlaying &&
+        _controller.value.position.inMilliseconds >= w.end) {
+      _controller.seekTo(Duration(milliseconds: w.start.round()));
+    }
+    setState(() {});
   }
 
   @override
@@ -79,18 +94,70 @@ class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
     if (_controller.value.isPlaying) {
       _controller.pause();
     } else {
+      final w = _window;
+      if (w != null) {
+        _controller.seekTo(Duration(milliseconds: w.start.round()));
+      }
       _controller.play();
     }
   }
 
-  void _analyze() {
+  Future<void> _analyze() async {
+    if (_working) return;
+    setState(() => _working = true);
+    String path = widget.videoPath;
+    final w = _window;
+    if (widget.imported ||
+        (w != null &&
+            (w.start > 0 ||
+                w.end < _controller.value.duration.inMilliseconds))) {
+      try {
+        await _controller.pause();
+        final dir = await getTemporaryDirectory();
+        final output = File(
+            '${dir.path}/swing-${DateTime.now().microsecondsSinceEpoch}.mp4');
+        final job = await FFmpegKit.executeWithArguments([
+          '-ss',
+          '${(w?.start ?? 0) / 1000}',
+          '-i',
+          path,
+          '-t',
+          '${w == null ? 12 : (w.end - w.start) / 1000}',
+          '-map',
+          '0:v:0',
+          '-an',
+          '-vf',
+          'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+          '-c:v',
+          'mpeg4',
+          '-q:v',
+          '3',
+          '-pix_fmt',
+          'yuv420p',
+          output.path
+        ]);
+        if (!ReturnCode.isSuccess(await job.getReturnCode())) {
+          throw StateError('trim');
+        }
+        path = output.path;
+      } catch (_) {
+        if (mounted) {
+          setState(() => _working = false);
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content:
+                  Text('Could not prepare this clip. Try a shorter video.')));
+        }
+        return;
+      }
+    }
+    if (!mounted) return;
     // Pause playback and dispose before navigating — the analyzer will read
     // the same file.
     _controller.pause();
     Navigator.of(context).pushReplacement(
       MaterialPageRoute<void>(
         builder: (_) => AnalyzingScreen(
-          videoPath: widget.videoPath,
+          videoPath: path,
           drills: widget.drills,
           handedness: widget.handedness,
           targeting: widget.targeting,
@@ -173,10 +240,11 @@ class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
                 child: Row(
                   children: [
                     TextButton.icon(
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed:
+                          _working ? null : () => Navigator.of(context).pop(),
                       icon: Icon(Icons.arrow_back, color: sc.onScrim, size: 20),
                       label: Text(
-                        'Record again',
+                        'Back',
                         style: TextStyle(color: sc.onScrim),
                       ),
                     ),
@@ -222,6 +290,42 @@ class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (_window case final w?) ...[
+                      Text(
+                          'Select one swing · ${(w.start / 1000).toStringAsFixed(1)}–${(w.end / 1000).toStringAsFixed(1)} s',
+                          style: TextStyle(color: sc.onScrim)),
+                      RangeSlider(
+                          values: w,
+                          max: _controller.value.duration.inMilliseconds
+                              .toDouble(),
+                          onChanged: _working
+                              ? null
+                              : (v) {
+                                  final duration = _controller
+                                      .value.duration.inMilliseconds
+                                      .toDouble();
+                                  final startMoved = v.start != w.start;
+                                  final start = startMoved
+                                      ? v.start
+                                          .clamp(0.0, duration - 1000)
+                                          .toDouble()
+                                      : (v.end - 12000)
+                                          .clamp(w.start, duration)
+                                          .toDouble();
+                                  final end = (startMoved ? w.end : v.end)
+                                      .clamp(start + 1000, start + 12000)
+                                      .toDouble()
+                                      .clamp(0.0, duration)
+                                      .toDouble();
+                                  setState(
+                                      () => _window = RangeValues(start, end));
+                                  _controller.pause();
+                                  _controller.seekTo(Duration(
+                                      milliseconds:
+                                          (startMoved ? start : end - 1)
+                                              .round()));
+                                })
+                    ],
                     // Progress bar.
                     if (_initialized)
                       Padding(
@@ -232,9 +336,14 @@ class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
                       width: double.infinity,
                       height: 52,
                       child: FilledButton.icon(
-                        onPressed: _initialized || _error ? _analyze : null,
+                        onPressed: !_working &&
+                                (_initialized || (_error && !widget.imported))
+                            ? _analyze
+                            : null,
                         icon: const Icon(Icons.analytics_outlined),
-                        label: const Text('Analyze this swing'),
+                        label: Text(_working
+                            ? 'Preparing clip…'
+                            : 'Analyze this swing'),
                       ),
                     ),
                   ],
