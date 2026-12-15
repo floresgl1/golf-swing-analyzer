@@ -113,14 +113,19 @@ jobs:
           sig = key.sign('SHA256',input)
           raw = OpenSSL::ASN1.decode(sig).value.map{|i|i.value.to_s(2).rjust(32,"\0")}.join
           uri = URI('https://api.appstoreconnect.apple.com/v1/apps?filter%5BbundleId%5D=io.github.floresgl1.golfSwingAnalyzer&fields%5Bapps%5D=name,bundleId')
-          r = Net::HTTP.get_response(uri,{"Authorization"=>"Bearer "+input+"."+enc.call(raw)})
+          r = nil
+          4.times do |attempt|
+            sleep 60 if attempt > 0
+            r = Net::HTTP.get_response(uri,{"Authorization"=>"Bearer "+input+"."+enc.call(raw)})
+            break unless r.code == "403" && r.body.include?("REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED")
+          end
           puts "App lookup HTTP "+r.code
           data = JSON.parse(r.body)
           if r.code == '200'
             abort "No visible app for the expected bundle ID" if data.fetch("data").empty?
             puts "Matching app visible"
           else
-            warn (data['errors']||[]).map{|e|e['code']}.join(',')
+            warn (data['errors']||[]).map{|e|[e['code'], e['title'], e['detail']].join(' ').gsub(/[\r\n]/,' ')[0,600]}.join(',')
             abort "App lookup denied" if ['401','403'].include? r.code
           end
           RB
