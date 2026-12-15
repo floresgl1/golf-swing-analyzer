@@ -1,4 +1,4 @@
-# Golf Swing Analyzer — Flutter MVP
+# RangeRep — Flutter MVP
 
 A cross-platform (Android/iOS) port of the Python golf swing analyzer. It
 follows a **record → analyze** flow: record one swing with the device camera,
@@ -126,12 +126,9 @@ flutter test
 permission to each. (Audio is disabled in the recorder, so no microphone
 permission is required.)
 
-**Android** — in `android/app/src/main/AndroidManifest.xml`, inside `<manifest>`
-and above the `<application>` tag:
-
-```xml
-<uses-permission android:name="android.permission.CAMERA"/>
-```
+**Android** — run `python3 tool/configure_android.py` after every
+`flutter create .` for the RangeRep label, camera permission and Internet
+permission for optional counters. Analysis runs locally.
 
 And set the minimum SDK in `android/app/build.gradle`:
 
@@ -186,3 +183,14 @@ the allowed `fault` and `difficulty` values.
   analysis. For long clips, sampling every Nth frame would cut analysis time.
 - A future iteration could move to the camera image stream for real-time
   feedback; the pure-Dart detectors would be reused unchanged.
+
+## Beta metrics
+
+Profile offers an off-by-default switch. The app sends only started, failed,
+completed, firstReport and returnDay to the RangeRep Worker. PostHog receives
+rangerep_app_ events with fresh random IDs. Standard network metadata reaches
+the Worker. No participant ID, clips, measurements or errors enter the payload.
+The first report date stays on the phone. A later reporting day counts once.
+Opting out clears local progress. Re-enabling starts a new period. Offline
+events can be lost, so counts are estimates. Review store privacy labels
+before distribution. Test with `dart --enable-asserts tool/test_beta_metrics.dart`.
