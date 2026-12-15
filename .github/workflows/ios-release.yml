@@ -16,17 +16,7 @@ jobs:
   release:
     runs-on: macos-latest
     steps:
-      - name: Download signed build 44 and verify the original archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh api repos/floresgl1/golf-swing-analyzer/actions/artifacts/16932265647/zip > signed.zip
-          echo "8218cdb21ef4b8e160f33a931389dd3e5cedf8268c22f1658e19eb297d083c20  signed.zip" | shasum -a 256 -c -
-          mkdir -p build/ios/ipa
-          unzip -q signed.zip -d build/ios/ipa
-      - name: Upload to TestFlight
-        if: ${{ !inputs.skip_upload }}
+      - name: Check Apple processing for build 44
         env:
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -82,22 +72,6 @@ jobs:
           fi
           echo "API key OK ($(wc -c < "$KEY_PATH" | tr -d ' ') bytes, parsed by openssl)."
 
-          IPA="$(find build/ios/ipa -name '*.ipa' -print -quit)"
-          if [ -z "$IPA" ]; then
-            echo "::error::No .ipa produced under build/ios/ipa"
-            exit 1
-          fi
-
-          # An IPA is a zip. Testing it here separates "the archive is corrupt"
-          # from "the key is corrupt" — altool reports both with the same
-          # message, which is what made the first failure ambiguous.
-          if ! unzip -qt "$IPA" > /dev/null 2>&1; then
-            echo "::error::$IPA is not a readable zip archive."
-            exit 1
-          fi
-          echo "Uploading $IPA ($(du -h "$IPA" | cut -f1), zip integrity OK)"
-
-          # Check only the matching app before retrying the original upload.
           export KEY_PATH
           ruby <<'RB'
           require 'openssl'
@@ -113,25 +87,34 @@ jobs:
           sig = key.sign('SHA256',input)
           raw = OpenSSL::ASN1.decode(sig).value.map{|i|i.value.to_s(2).rjust(32,"\0")}.join
           uri = URI('https://api.appstoreconnect.apple.com/v1/apps?filter%5BbundleId%5D=io.github.floresgl1.golfSwingAnalyzer&fields%5Bapps%5D=name,bundleId')
-          r = nil
-          4.times do |attempt|
-            sleep 60 if attempt > 0
-            r = Net::HTTP.get_response(uri,{"Authorization"=>"Bearer "+input+"."+enc.call(raw)})
-            break unless r.code == "403" && r.body.include?("REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED")
-          end
+          r = Net::HTTP.get_response(uri,{"Authorization"=>"Bearer "+input+"."+enc.call(raw)})
           puts "App lookup HTTP "+r.code
           data = JSON.parse(r.body)
           if r.code == '200'
             abort "No visible app for the expected bundle ID" if data.fetch("data").empty?
             puts "Matching app visible"
           else
-            warn (data['errors']||[]).map{|e|[e['code'], e['title'], e['detail']].join(' ').gsub(/[\r\n]/,' ')[0,600]}.join(',')
+            warn (data['errors']||[]).map{|e|e['code']}.join(',')
             abort "App lookup denied" if ['401','403'].include? r.code
           end
+          app = data.fetch('data').first.fetch('id')
+          puts "App number #{app}"
+          7.times do |attempt|
+            sleep 25 if attempt > 0
+            url = URI("https://api.appstoreconnect.apple.com/v1/builds?filter%5Bapp%5D=#{app}&filter%5Bversion%5D=44&include=buildBetaDetail,preReleaseVersion")
+            answer = Net::HTTP.get_response(url,{"Authorization"=>"Bearer "+input+"."+enc.call(raw)})
+            puts "Build lookup HTTP #{answer.code}"
+            break unless answer.code == '200'
+            info = JSON.parse(answer.body)
+            build = info.fetch('data').first
+            next unless build
+            status = build['attributes']['processingState']
+            detail = info.fetch('included',[]).find{|x|x['type']=='buildBetaDetails'}
+            internal = detail && detail['attributes']['internalBuildState']
+            puts "Build 44 processing #{status}, internal #{internal}"
+            break if ['INVALID','FAILED'].include?(status) || (status=='VALID' && internal!='PROCESSING')
+          end
           RB
-          xcrun altool --upload-app -f "$IPA" -t ios \
-            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
-
       - name: Clean up
         if: always()
         env:
