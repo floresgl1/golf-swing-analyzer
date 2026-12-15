@@ -1,3 +1,4 @@
+import 'tempo_display.dart';
 import 'package:flutter/material.dart';
 
 import '../analysis/faults.dart';
@@ -94,8 +95,7 @@ class ReportScreen extends StatelessWidget {
           ),
 
           // 4. Comparison last.
-          if (comparison != null)
-            SwingComparisonView(comparison: comparison),
+          if (comparison != null) SwingComparisonView(comparison: comparison),
           Gap.lg,
         ],
       ),
@@ -173,28 +173,25 @@ class _HeroSection extends StatelessWidget {
                 Text('Swing tempo',
                     style: Theme.of(context).textTheme.titleMedium),
                 Gap.sm,
-                if (tempo == null)
-                  const Text('Could not measure tempo for this swing.')
+                if (tempo == null || reviewTiming(tempo.ratio))
+                  const Text(
+                      'Check the replay. Timing is uncertain for this swing.')
                 else ...[
                   Row(
                     children: [
                       _TempoStat(
                         label: 'Back',
-                        value:
-                            '${tempo.backswingSeconds.toStringAsFixed(2)}s',
+                        value: '${tempo.backswingSeconds.toStringAsFixed(2)}s',
                       ),
                       Gap.hlg,
                       _TempoStat(
                         label: 'Down',
-                        value:
-                            '${tempo.downswingSeconds.toStringAsFixed(2)}s',
+                        value: '${tempo.downswingSeconds.toStringAsFixed(2)}s',
                       ),
                       Gap.hlg,
                       _TempoStat(
                         label: 'Ratio',
-                        value: tempo.ratio.isFinite
-                            ? '${tempo.ratio.toStringAsFixed(1)} : 1'
-                            : '—',
+                        value: tempoLabel(tempo.ratio),
                       ),
                     ],
                   ),
@@ -263,12 +260,12 @@ class _MeasurementListState extends State<_MeasurementList> {
   late bool _collapsed = !widget.analysis.anyFlagged;
 
   /// Find the address and impact key frames, if available.
-  KeyFrame? _addressFrame() => widget.keyFrames?.cast<KeyFrame?>().firstWhere(
-      (f) => f!.label == 'Address',
-      orElse: () => null);
-  KeyFrame? _impactFrame() => widget.keyFrames?.cast<KeyFrame?>().firstWhere(
-      (f) => f!.label == 'Impact',
-      orElse: () => null);
+  KeyFrame? _addressFrame() => widget.keyFrames
+      ?.cast<KeyFrame?>()
+      .firstWhere((f) => f!.label == 'Address', orElse: () => null);
+  KeyFrame? _impactFrame() => widget.keyFrames
+      ?.cast<KeyFrame?>()
+      .firstWhere((f) => f!.label == 'Impact', orElse: () => null);
 
   @override
   Widget build(BuildContext context) {
@@ -372,9 +369,8 @@ class _FocusMeasurementCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sc = SwingColors.of(context);
-    final showStills = verdict.flagged &&
-        addressFrame != null &&
-        impactFrame != null;
+    final showStills =
+        verdict.flagged && addressFrame != null && impactFrame != null;
 
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -537,8 +533,7 @@ class _MeasurementContent extends StatelessWidget {
               ),
             ),
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
                 color: statusColor.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(10),
@@ -555,8 +550,7 @@ class _MeasurementContent extends StatelessWidget {
           ],
         ),
         Gap.xs,
-        Text(verdict.detail,
-            style: Theme.of(context).textTheme.bodySmall),
+        Text(verdict.detail, style: Theme.of(context).textTheme.bodySmall),
         if (verdict.measured != null && verdict.reference != null)
           MeasurementGauge(
             measured: verdict.measured!,

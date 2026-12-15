@@ -1,3 +1,4 @@
+import 'tempo_display.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -103,8 +104,8 @@ class _SwingDetailScreenState extends State<SwingDetailScreen> {
               ),
               child: Row(
                 children: [
-                  Icon(Icons.science_outlined, size: 16,
-                      color: sc.drillAdvanced),
+                  Icon(Icons.science_outlined,
+                      size: 16, color: sc.drillAdvanced),
                   Gap.hsm,
                   Expanded(
                     child: Text(
@@ -132,7 +133,13 @@ class _SwingDetailScreenState extends State<SwingDetailScreen> {
             ),
 
           // Tempo.
-          if (session.tempoRatio != null)
+          if (reviewTiming(session.tempoRatio))
+            const ListTile(
+                leading: Icon(Icons.timer_outlined),
+                title: Text("Check timing"),
+                subtitle: Text(
+                    "Review the swing boundaries before using this tempo."))
+          else
             _TempoTile(ratio: session.tempoRatio!),
 
           Gap.sm,
@@ -273,9 +280,8 @@ class _FaultTile extends StatelessWidget {
             ? sc.focus.withValues(alpha: 0.08)
             : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
         borderRadius: BorderRadius.circular(8),
-        border: isFocus
-            ? Border.all(color: sc.focus.withValues(alpha: 0.3))
-            : null,
+        border:
+            isFocus ? Border.all(color: sc.focus.withValues(alpha: 0.3)) : null,
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -354,13 +360,18 @@ class _MetadataSection extends StatelessWidget {
 
     final items = <String>[];
     final fps = session.fps;
-    if (fps != null) items.add('${fps.toStringAsFixed(fps == fps.roundToDouble() ? 0 : 1)} fps');
+    if (fps != null) {
+      items.add(
+          '${fps.toStringAsFixed(fps == fps.roundToDouble() ? 0 : 1)} fps');
+    }
     final fc = session.frameCount;
     if (fc != null) items.add('$fc frames');
     final cov = session.poseCoverageFraction;
     if (cov != null) items.add('${(cov * 100).toInt()}% pose coverage');
     final hand = session.handedness;
-    if (hand != null) items.add(hand == Handedness.left ? 'Left-handed' : 'Right-handed');
+    if (hand != null) {
+      items.add(hand == Handedness.left ? 'Left-handed' : 'Right-handed');
+    }
     final ver = session.appVersion;
     if (ver != null) items.add('v$ver');
     if (session.clipName != null) items.add(session.clipName!);
@@ -387,9 +398,20 @@ class _MetadataSection extends StatelessWidget {
 
 String _formatAppBarDate(DateTime dt) {
   final month = const {
-    1: 'Jan', 2: 'Feb', 3: 'Mar', 4: 'Apr', 5: 'May', 6: 'Jun',
-    7: 'Jul', 8: 'Aug', 9: 'Sep', 10: 'Oct', 11: 'Nov', 12: 'Dec',
-  }[dt.month] ?? '${dt.month}';
+        1: 'Jan',
+        2: 'Feb',
+        3: 'Mar',
+        4: 'Apr',
+        5: 'May',
+        6: 'Jun',
+        7: 'Jul',
+        8: 'Aug',
+        9: 'Sep',
+        10: 'Oct',
+        11: 'Nov',
+        12: 'Dec',
+      }[dt.month] ??
+      '${dt.month}';
   final hour = dt.hour;
   final minute = dt.minute.toString().padLeft(2, '0');
   final period = hour >= 12 ? 'PM' : 'AM';

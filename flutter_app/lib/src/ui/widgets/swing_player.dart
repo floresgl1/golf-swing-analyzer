@@ -202,8 +202,7 @@ class _PhaseScrubber extends StatelessWidget {
   double get _progress {
     final duration = controller.value.duration;
     if (duration <= Duration.zero) return 0;
-    return (controller.value.position.inMilliseconds /
-            duration.inMilliseconds)
+    return (controller.value.position.inMilliseconds / duration.inMilliseconds)
         .clamp(0.0, 1.0);
   }
 
@@ -335,15 +334,17 @@ class _ScrubberPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final trackHeight = 4.0;
+    const trackHeight = 4.0;
     final trackY = size.height / 2;
-    final trackRadius = Radius.circular(trackHeight / 2);
+    const trackRadius = Radius.circular(trackHeight / 2);
 
     // Background track.
     canvas.drawRRect(
       RRect.fromLTRBR(
-        0, trackY - trackHeight / 2,
-        size.width, trackY + trackHeight / 2,
+        0,
+        trackY - trackHeight / 2,
+        size.width,
+        trackY + trackHeight / 2,
         trackRadius,
       ),
       Paint()..color = trackColor,
@@ -354,14 +355,13 @@ class _ScrubberPainter extends CustomPainter {
     // is a rounded rectangle spanning the measurement window, taller than the
     // track so it stands out visually.
     if (faultBands.isNotEmpty) {
-      final bandHeight = 16.0;
-      final bandPaint = Paint()
-        ..color = faultBandColor.withValues(alpha: 0.15);
+      const bandHeight = 16.0;
+      final bandPaint = Paint()..color = faultBandColor.withValues(alpha: 0.15);
       final bandBorder = Paint()
         ..color = faultBandColor.withValues(alpha: 0.35)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.0;
-      final bandRadius = Radius.circular(bandHeight / 2);
+      const bandRadius = Radius.circular(bandHeight / 2);
 
       for (final band in faultBands) {
         final left = size.width * band.startFraction;
@@ -383,8 +383,10 @@ class _ScrubberPainter extends CustomPainter {
     if (progressWidth > 0) {
       canvas.drawRRect(
         RRect.fromLTRBR(
-          0, trackY - trackHeight / 2,
-          progressWidth, trackY + trackHeight / 2,
+          0,
+          trackY - trackHeight / 2,
+          progressWidth,
+          trackY + trackHeight / 2,
           trackRadius,
         ),
         Paint()..color = progressColor,

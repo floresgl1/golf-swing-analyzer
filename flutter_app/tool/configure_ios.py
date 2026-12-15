@@ -224,6 +224,7 @@ def patch_info_plist(plist_path: Path) -> None:
     # itself rather than from a carefully written pattern.
     wanted = {
         CAMERA_KEY: CAMERA_USAGE_DESCRIPTION,
+        "NSPhotoLibraryUsageDescription": "Select a golf swing video to review on this device.",
         ENCRYPTION_KEY: False,
         FILE_SHARING_KEY: True,
         DOCS_IN_PLACE_KEY: True,

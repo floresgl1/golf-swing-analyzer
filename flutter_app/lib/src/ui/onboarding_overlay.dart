@@ -46,7 +46,6 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final sc = SwingColors.of(context);
-    final size = MediaQuery.of(context).size;
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -64,7 +63,7 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
                     title: 'RangeRep',
                     body: 'Film your swing, see what\'s going on. '
                         'Your clips stay on your phone. Optional anonymous '
-                        'beta counts are available in Profile.',
+                        'beta counts are available in Settings.',
                   ),
                   _OnboardingPage(
                     icon: Icons.videocam_outlined,

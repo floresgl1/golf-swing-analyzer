@@ -7,16 +7,7 @@ import 'onboarding_overlay.dart';
 import 'profile_screen.dart';
 import 'record_screen.dart';
 import 'swings_screen.dart';
-import 'theme/app_theme.dart';
 
-/// Three-tab navigation shell: Record / Swings / Profile.
-///
-/// Camera-first by design — the app opens on the Record tab (index 0), which
-/// is the viewfinder. This is a deliberate product choice, not an accident of
-/// the original push-only routing. See ROADMAP.md item 7.
-///
-/// An [IndexedStack] keeps all three tabs alive so the camera controller
-/// survives tab switches without reinitializing.
 class HomeShell extends StatefulWidget {
   const HomeShell({
     super.key,
@@ -43,6 +34,8 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _currentIndex = 0;
+  bool _locked = false;
+  String? _focus;
 
   /// The live participant record — updated when Profile saves changes, so
   /// RecordScreen picks up the new participant id and (eventually) handedness
@@ -90,45 +83,50 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: IndexedStack(
-        index: _currentIndex,
-        children: [
-          RecordScreen(
+      body: [
+        SwingsScreen(home: true, go: _go),
+        RecordScreen(
+            initialFocus: _focus,
+            lockTabs: (v) => setState(() => _locked = v),
             drills: widget.drills,
             cameras: widget.cameras,
             participant: _participant,
-            captureSession: widget.captureSession,
-          ),
-          const SwingsScreen(),
-          ProfileScreen(
+            captureSession: widget.captureSession),
+        SwingsScreen(home: false, go: _go),
+        PracticeScreen(
+            drills: widget.drills,
+            record: (id) {
+              _go(1);
+              _focus = id;
+            }),
+        ProfileScreen(
             participant: _participant,
             store: widget.participantStore,
-            onParticipantChanged: _onParticipantChanged,
-          ),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (i) => setState(() => _currentIndex = i),
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.videocam_outlined),
-            selectedIcon: Icon(Icons.videocam),
-            label: 'Record',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.format_list_bulleted_outlined),
-            selectedIcon: Icon(Icons.format_list_bulleted),
-            label: 'Swings',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings),
-            label: 'Settings',
-          ),
-        ],
-      ),
+            onParticipantChanged: _onParticipantChanged),
+      ][_currentIndex],
+      bottomNavigationBar: _locked
+          ? null
+          : NavigationBar(
+              selectedIndex: _currentIndex,
+              onDestinationSelected: _go,
+              destinations: const [
+                  NavigationDestination(
+                      icon: Icon(Icons.home_outlined), label: 'Home'),
+                  NavigationDestination(
+                      icon: Icon(Icons.videocam_outlined), label: 'Record'),
+                  NavigationDestination(
+                      icon: Icon(Icons.video_library_outlined),
+                      label: 'Library'),
+                  NavigationDestination(
+                      icon: Icon(Icons.flag_outlined), label: 'Practice'),
+                  NavigationDestination(
+                      icon: Icon(Icons.tune), label: 'Settings'),
+                ]),
     );
   }
+
+  void _go(int i) => setState(() {
+        _focus = null;
+        _currentIndex = i;
+      });
 }

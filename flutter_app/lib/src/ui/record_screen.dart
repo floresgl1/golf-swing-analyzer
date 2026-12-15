@@ -1,16 +1,13 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:ui' show FontFeature;
+import 'package:image_picker/image_picker.dart';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import '../analysis/participant.dart';
 import '../analysis/swing_history.dart';
-import '../analysis/swing_history_store.dart';
+
 import '../models/drill.dart';
 import 'swing_preview_screen.dart';
 import 'theme/app_theme.dart';
@@ -25,6 +22,8 @@ class RecordScreen extends StatefulWidget {
     required this.cameras,
     required this.participant,
     required this.captureSession,
+    required this.lockTabs,
+    this.initialFocus,
   });
 
   final List<Drill> drills;
@@ -36,6 +35,8 @@ class RecordScreen extends StatefulWidget {
 
   /// Groups every swing recorded in this run of the app.
   final CaptureSession captureSession;
+  final ValueChanged<bool> lockTabs;
+  final String? initialFocus;
 
   @override
   State<RecordScreen> createState() => _RecordScreenState();
@@ -45,7 +46,57 @@ class _RecordScreenState extends State<RecordScreen> {
   CameraController? _controller;
   Future<void>? _initFuture;
   bool _isRecording = false;
-  SwingSession? _lastSwing;
+  double _zoom = 1, _baseZoom = 1, _maxZoom = 1;
+  bool _busy = false;
+  void _notice(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _import() async {
+    if (_busy || _isRecording || _selfTimerRemaining != null) return;
+    _busy = true;
+    try {
+      final video = await ImagePicker().pickVideo(source: ImageSource.gallery);
+      if (mounted && video != null) _preview(video.path, imported: true);
+    } catch (_) {
+      _notice('Could not open video. Check Photos access and try again.');
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _switch() async {
+    if (_busy || _isRecording || _selfTimerRemaining != null) return;
+    _busy = true;
+    final old = _controller!;
+    final next = widget.cameras.firstWhere(
+        (c) => c.lensDirection != old.description.lensDirection,
+        orElse: () => old.description);
+    try {
+      setState(() => _initFuture = Completer<void>().future);
+      await old.dispose();
+      if (mounted) _setupCamera(next);
+    } catch (_) {
+      if (mounted) _setupCamera(old.description);
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _setZoom(double v) async {
+    final camera = _controller;
+    if (camera == null || !camera.value.isInitialized || _busy) return;
+    final level = v.clamp(1.0, _maxZoom).toDouble();
+    try {
+      await camera.setZoomLevel(level);
+      if (mounted && camera == _controller) setState(() => _zoom = level);
+    } catch (_) {
+      _notice('Zoom unavailable for this camera.');
+    }
+  }
 
   /// The fault the golfer wants to work on this swing, or null for a full swing
   /// check. Every detector still runs; this only sets the report's focus.
@@ -81,25 +132,10 @@ class _RecordScreenState extends State<RecordScreen> {
   @override
   void initState() {
     super.initState();
+    _targeting = widget.initialFocus;
     _handedness = widget.participant.handedness ?? Handedness.right;
     if (widget.cameras.isNotEmpty) {
       _setupCamera(widget.cameras.first);
-    }
-    _loadLastSwing();
-  }
-
-  Future<void> _loadLastSwing() async {
-    try {
-      final dir = await getApplicationDocumentsDirectory();
-      final store = SwingHistoryStore(
-        File(p.join(dir.path, 'swing_history.jsonl')),
-        legacyFile: File(p.join(dir.path, 'swing_history.json')),
-      );
-      final result = await store.load();
-      if (!mounted || result.sessions.isEmpty) return;
-      setState(() => _lastSwing = result.sessions.last);
-    } catch (_) {
-      // Non-critical — the card is a convenience, not a requirement.
     }
   }
 
@@ -119,7 +155,15 @@ class _RecordScreenState extends State<RecordScreen> {
       enableAudio: false,
     );
     _controller = controller;
-    _initFuture = controller.initialize();
+    _zoom = _maxZoom = 1;
+    _initFuture = controller.initialize().then((_) async {
+      try {
+        final max = await controller.getMaxZoomLevel();
+        if (mounted && controller == _controller) {
+          _maxZoom = max.clamp(1.0, 5.0).toDouble();
+        }
+      } catch (_) {}
+    });
     setState(() {});
   }
 
@@ -180,7 +224,19 @@ class _RecordScreenState extends State<RecordScreen> {
   Future<void> _startRecording() async {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
-    await controller.startVideoRecording();
+    if (_busy) return;
+    _busy = true;
+    widget.lockTabs(true);
+    try {
+      await controller.startVideoRecording();
+    } catch (_) {
+      if (mounted) widget.lockTabs(false);
+      _notice('Recording could not start.');
+      return;
+    } finally {
+      _busy = false;
+    }
+    if (!mounted) return;
     HapticFeedback.heavyImpact();
     _startElapsedTimer();
     setState(() => _isRecording = true);
@@ -190,15 +246,35 @@ class _RecordScreenState extends State<RecordScreen> {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
 
-    final file = await controller.stopVideoRecording();
+    if (_busy) return;
+    _busy = true;
+    late XFile file;
+    try {
+      file = await controller.stopVideoRecording();
+    } catch (_) {
+      _notice('Could not save recording. Try again.');
+      return;
+    } finally {
+      _busy = false;
+      if (mounted) {
+        _stopElapsedTimer();
+        setState(() => _isRecording = false);
+        widget.lockTabs(false);
+      }
+    }
+    if (!mounted) return;
+    _preview(file.path);
+  }
+
+  void _preview(String path, {bool imported = false}) {
     HapticFeedback.heavyImpact();
-    _stopElapsedTimer();
-    setState(() => _isRecording = false);
+
     if (!mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => SwingPreviewScreen(
-          videoPath: file.path,
+          videoPath: path,
+          imported: imported,
           drills: widget.drills,
           handedness: _handedness,
           targeting: _targeting,
@@ -237,7 +313,11 @@ class _RecordScreenState extends State<RecordScreen> {
     if (widget.cameras.isEmpty) {
       return Scaffold(
         appBar: AppBar(title: const Text('Record')),
-        body: const _NoCameraMessage(),
+        body: Center(
+            child: FilledButton.icon(
+                onPressed: _import,
+                icon: const Icon(Icons.video_library),
+                label: const Text('Import video'))),
       );
     }
 
@@ -252,23 +332,43 @@ class _RecordScreenState extends State<RecordScreen> {
           }
           if (snapshot.hasError) {
             return Center(
-              child: Text('Camera error: ${snapshot.error}'),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Text('Camera unavailable. Check camera access.'),
+                FilledButton(
+                    onPressed: _import, child: const Text('Import video'))
+              ]),
             );
           }
-          return _ViewfinderLayout(
-            controller: _controller!,
-            isRecording: _isRecording,
-            selfTimerRemaining: _selfTimerRemaining,
-            elapsed: _elapsedLabel,
-            elapsedSeconds: _elapsed.inSeconds,
-            targeting: _targeting,
-            lastSwing: _lastSwing,
-            onTargetingChanged: _isRecording
-                ? null
-                : (value) => setState(() => _targeting = value),
-            onShutterTap: _onShutterTap,
-            onSelfTimerTap: _onSelfTimerTap,
-          );
+          return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onScaleStart: (_) => _baseZoom = _zoom,
+              onScaleUpdate: (d) {
+                if (d.pointerCount > 1 && !_isRecording) {
+                  _setZoom(_baseZoom * d.scale);
+                }
+              },
+              child: _ViewfinderLayout(
+                controller: _controller!,
+                isRecording: _isRecording,
+                selfTimerRemaining: _selfTimerRemaining,
+                elapsed: _elapsedLabel,
+                elapsedSeconds: _elapsed.inSeconds,
+                targeting: _targeting,
+                onImport: _import,
+                switchCamera: widget.cameras.any((c) =>
+                        c.lensDirection !=
+                        _controller!.description.lensDirection)
+                    ? _switch
+                    : null,
+                zoom: _zoom,
+                maxZoom: _maxZoom,
+                changeZoom: _setZoom,
+                onTargetingChanged: _isRecording
+                    ? null
+                    : (value) => setState(() => _targeting = value),
+                onShutterTap: _onShutterTap,
+                onSelfTimerTap: _onSelfTimerTap,
+              ));
         },
       ),
     );
@@ -287,7 +387,11 @@ class _ViewfinderLayout extends StatelessWidget {
     required this.elapsed,
     required this.elapsedSeconds,
     required this.targeting,
-    required this.lastSwing,
+    required this.onImport,
+    required this.switchCamera,
+    required this.zoom,
+    required this.maxZoom,
+    required this.changeZoom,
     required this.onTargetingChanged,
     required this.onShutterTap,
     required this.onSelfTimerTap,
@@ -299,7 +403,10 @@ class _ViewfinderLayout extends StatelessWidget {
   final String elapsed;
   final int elapsedSeconds;
   final String? targeting;
-  final SwingSession? lastSwing;
+  final VoidCallback onImport;
+  final VoidCallback? switchCamera;
+  final double zoom, maxZoom;
+  final ValueChanged<double> changeZoom;
   final ValueChanged<String?>? onTargetingChanged;
   final VoidCallback onShutterTap;
   final VoidCallback onSelfTimerTap;
@@ -334,28 +441,38 @@ class _ViewfinderLayout extends StatelessWidget {
         ),
 
         // Framing guide overlay — always visible when not recording.
-        if (!isRecording && selfTimerRemaining == null)
-          const _FramingGuide(),
+        if (!isRecording && selfTimerRemaining == null) const _FramingGuide(),
 
         // Self-timer countdown overlay.
         if (selfTimerRemaining != null)
           _SelfTimerOverlay(remaining: selfTimerRemaining!),
 
-        // Last swing summary — gives context before recording.
-        if (!isRecording && selfTimerRemaining == null && lastSwing != null)
+        if (!isRecording && selfTimerRemaining == null)
           Positioned(
-            top: 0,
-            left: 16,
-            right: 16,
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.only(top: 44),
-                child: _LastSwingCard(session: lastSwing!),
-              ),
-            ),
-          ),
-
+              right: 10,
+              top: 64,
+              child: SafeArea(
+                  child: Material(
+                      color: sc.scrim,
+                      borderRadius: BorderRadius.circular(24),
+                      child: Column(children: [
+                        if (switchCamera != null)
+                          IconButton(
+                              tooltip: 'Switch camera',
+                              icon: const Icon(Icons.cameraswitch),
+                              onPressed: switchCamera),
+                        if (maxZoom > 1) ...[
+                          IconButton(
+                              tooltip: 'Zoom in',
+                              onPressed: () => changeZoom(zoom + 0.5),
+                              icon: const Icon(Icons.add)),
+                          Text('${zoom.toStringAsFixed(1)}×'),
+                          IconButton(
+                              tooltip: 'Zoom out',
+                              onPressed: () => changeZoom(zoom - 0.5),
+                              icon: const Icon(Icons.remove))
+                        ]
+                      ])))),
         // Recording-length nudge — appears after 8 seconds to encourage
         // shorter clips. Shorter clips analyze faster and contain less
         // walk-in/walk-out noise for the stance-bounded localizer.
@@ -415,7 +532,7 @@ class _ViewfinderLayout extends StatelessWidget {
                         borderRadius: BorderRadius.circular(16),
                       ),
                       child: Text(
-                        'Side-on, full body in frame',
+                        'RangeRep   •   Side view, full body in frame',
                         style: TextStyle(
                             color: sc.onScrim,
                             fontSize: 12,
@@ -515,7 +632,17 @@ class _ViewfinderLayout extends StatelessWidget {
                       ),
                       Gap.hlg,
                       // Balance the row.
-                      const SizedBox(width: 48),
+                      SizedBox(
+                          width: 48,
+                          child: isRecording
+                              ? null
+                              : IconButton(
+                                  tooltip: 'Import video',
+                                  onPressed: selfTimerRemaining == null
+                                      ? onImport
+                                      : null,
+                                  icon: const Icon(
+                                      Icons.video_library_outlined))),
                     ],
                   ),
                 ],
@@ -559,8 +686,7 @@ class _ShutterButton extends StatelessWidget {
           curve: Curves.easeInOut,
           decoration: BoxDecoration(
             color: isRecording ? sc.drillAdvanced : sc.onScrim,
-            borderRadius:
-                BorderRadius.circular(isRecording ? 8 : 28),
+            borderRadius: BorderRadius.circular(isRecording ? 8 : 28),
           ),
           width: isRecording ? 28 : 56,
           height: isRecording ? 28 : 56,
@@ -582,7 +708,7 @@ class _FramingGuide extends StatelessWidget {
     return IgnorePointer(
       child: CustomPaint(
         painter: _FramingGuidePainter(
-          color: SwingColors.of(context).onScrim.withValues(alpha: 0.25),
+          color: SwingColors.of(context).onScrim.withValues(alpha: 0.72),
         ),
         size: Size.infinite,
       ),
@@ -645,10 +771,10 @@ class _FramingGuidePainter extends CustomPainter {
         Offset(centerX + 18, hipY), Offset(centerX + 22, footY), paint);
 
     // Feet
-    canvas.drawLine(Offset(centerX - 22, footY),
-        Offset(centerX - 22 - 8, footY), paint);
-    canvas.drawLine(Offset(centerX + 22, footY),
-        Offset(centerX + 22 + 8, footY), paint);
+    canvas.drawLine(
+        Offset(centerX - 22, footY), Offset(centerX - 22 - 8, footY), paint);
+    canvas.drawLine(
+        Offset(centerX + 22, footY), Offset(centerX + 22 + 8, footY), paint);
   }
 
   @override
@@ -701,7 +827,7 @@ class _FocusPicker extends StatelessWidget {
         children: [
           _focusChip(
             context: context,
-            label: 'Everything',
+            label: 'Full swing',
             selected: value == null,
             onTap: onChanged == null ? null : () => onChanged!(null),
             sc: sc,
@@ -748,108 +874,6 @@ class _FocusPicker extends StatelessWidget {
             fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
           ),
         ),
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// No-camera fallback
-// ---------------------------------------------------------------------------
-
-class _NoCameraMessage extends StatelessWidget {
-  const _NoCameraMessage();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.all(24),
-      child: Center(
-        child: Text(
-          'No camera found. RangeRep needs a camera to record your swing.',
-          textAlign: TextAlign.center,
-        ),
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Last swing summary card
-// ---------------------------------------------------------------------------
-
-class _LastSwingCard extends StatelessWidget {
-  const _LastSwingCard({required this.session});
-
-  final SwingSession session;
-
-  @override
-  Widget build(BuildContext context) {
-    final sc = SwingColors.of(context);
-    final flagged = session.faults.values.where((f) => f.flagged).toList();
-    final targeting = session.targeting;
-
-    String summary;
-    if (flagged.isEmpty) {
-      summary = 'Last swing looked clean';
-    } else if (targeting != null) {
-      final targetLabel = faultLabels[targeting] ?? targeting;
-      final targetResult = session.faults[targeting];
-      if (targetResult != null && targetResult.flagged) {
-        summary = 'Still working on $targetLabel';
-      } else {
-        summary = '$targetLabel looked good last time';
-      }
-    } else {
-      final labels = flagged
-          .map((f) {
-            final entry = session.faults.entries.firstWhere(
-              (e) => e.value == f,
-              orElse: () => session.faults.entries.first,
-            );
-            return faultLabels[entry.key] ?? entry.key;
-          })
-          .toList();
-      if (labels.length == 1) {
-        summary = '${labels.first} flagged last swing';
-      } else {
-        summary = '${labels.length} faults flagged last swing';
-      }
-    }
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: sc.scrim,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            flagged.isEmpty ? Icons.check_circle_outline : Icons.sports_golf,
-            size: 16,
-            color: flagged.isEmpty ? sc.notSeen : sc.focus,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              summary,
-              style: TextStyle(
-                color: sc.onScrim.withValues(alpha: 0.8),
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-          if (session.tempoRatio != null)
-            Text(
-              '${session.tempoRatio!.toStringAsFixed(1)}:1',
-              style: TextStyle(
-                color: sc.onScrim.withValues(alpha: 0.5),
-                fontSize: 11,
-              ),
-            ),
-        ],
       ),
     );
   }
