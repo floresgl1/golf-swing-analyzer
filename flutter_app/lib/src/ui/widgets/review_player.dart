@@ -307,21 +307,78 @@ class ReviewPlayerState extends State<ReviewPlayer> {
     });
   }
 
-  Widget get stage => ColoredBox(
-      color: ghost ? const Color(0xff0a1b17) : Colors.black,
-      child: ghost
-          ? Stack(fit: StackFit.expand, children: [
-              film(0),
-              film(1, overlay: true),
-              if (confident && rings)
-                IgnorePointer(
-                    child: CustomPaint(
-                        painter:
-                            Differences(reports, [frame(0), frame(1)], fit)))
-            ])
-          : Row(children: [
-              for (int i = 0; i < players.length; i++) Expanded(child: film(i))
-            ]));
+  Future<void> explain(JointOffset gap) async {
+    await pause();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        useSafeArea: true,
+        builder: (ctx) => SafeArea(
+            child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(22, 0, 22, 20),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(children: [
+                        const Icon(Icons.radio_button_unchecked,
+                            color: Colors.amber),
+                        const SizedBox(width: 8),
+                        Expanded(
+                            child: Text('${gap.name} position',
+                                style: Theme.of(ctx).textTheme.titleLarge))
+                      ]),
+                      const SizedBox(height: 12),
+                      Text(gap.explanation),
+                      const SizedBox(height: 12),
+                      Text(widget.best
+                          ? 'Lime is your best swing. Blue is the selected swing.'
+                          : 'Lime is the earlier swing. Blue is the later swing.'),
+                      Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: const Text('Back to replay')))
+                    ]))));
+  }
+
+  Widget get stage => LayoutBuilder(builder: (context, box) {
+        final marks = ghost && confident && rings
+            ? Differences(reports, [frame(0), frame(1)], fit)
+            : null;
+        return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (tap) {
+              if (marks != null) {
+                final gaps = marks.offsets(box.biggest);
+                double distance(JointOffset g) =>
+                    (g.center - tap.localPosition).distance;
+                gaps.sort((a, b) => distance(a).compareTo(distance(b)));
+                if (gaps.isNotEmpty && distance(gaps.first) <= 24) {
+                  explain(gaps.first);
+                  return;
+                }
+              }
+              if (widget.fullscreen) {
+                setState(() => controls = !controls);
+                scheduleHide();
+              }
+            },
+            child: ColoredBox(
+                color: ghost ? const Color(0xff0a1b17) : Colors.black,
+                child: ghost
+                    ? Stack(fit: StackFit.expand, children: [
+                        film(0),
+                        film(1, overlay: true),
+                        if (marks != null)
+                          IgnorePointer(child: CustomPaint(painter: marks))
+                      ])
+                    : Row(children: [
+                        for (int i = 0; i < players.length; i++)
+                          Expanded(child: film(i))
+                      ])));
+      });
 
   Widget modes() =>
       Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
@@ -404,13 +461,7 @@ class ReviewPlayerState extends State<ReviewPlayer> {
       ]);
 
   Widget landscape(int step) => Stack(fit: StackFit.expand, children: [
-        GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              setState(() => controls = !controls);
-              scheduleHide();
-            },
-            child: stage),
+        stage,
         if (controls) ...[
           Align(
               alignment: Alignment.topLeft,
@@ -530,64 +581,74 @@ class ReviewPlayerState extends State<ReviewPlayer> {
                     : () => phase(i),
                 child: Text(label))
         ]),
-      if (players.length == 2) const Text('Drag or pinch blue to adjust.'),
-      if (canSync)
-        FilterChip(
-            label: Text(sync ? 'Phase sync' : 'Impact only'),
-            selected: sync,
-            onSelected: (v) async {
-              if (busy) return;
-              await pause();
-              if (!mounted) return;
-              setState(() {
-                sync = v;
-                bounds();
-              });
-              await seek(position);
-            }),
-      if (canSync)
-        Text(
-            sync
-                ? 'Both swings follow the lime phase markers.'
-                : 'Original timing, aligned at impact.',
-            textAlign: TextAlign.center),
-      if (ghost) ...[
-        Row(children: [
-          const Text('Blue opacity'),
-          Expanded(
-              child: Slider(
-                  min: .1,
-                  max: 1,
-                  value: opacity,
-                  onChanged: (x) => setState(() => opacity = x)))
-        ]),
-        Wrap(spacing: 8, children: [
-          FilterChip(
-              label: const Text('Both videos'),
-              selected: dual,
-              onSelected: (v) => setState(() => dual = v)),
-          if (confident)
-            FilterChip(
-                label: const Text('Differences'),
-                selected: rings,
-                onSelected: (v) => setState(() => rings = v)),
-        ]),
-        if (confident && rings)
-          const Text(
-              'Amber rings show sustained joint offsets in the camera view.'),
-      ],
+      if (ghost && confident && rings)
+        const Text('Tap an amber ring to see what changed.'),
       if (!editing &&
-          widget.clips.any((e) => e.report.review?['joints'] != null))
-        Wrap(spacing: 8, children: [
-          FilterChip(
-              selected: showPose,
-              label: const Text('Skeleton'),
-              onSelected: ghost ? null : (v) => setState(() => showPose = v)),
-          FilterChip(
-              selected: guide,
-              label: const Text('Setup lines'),
-              onSelected: (v) => setState(() => guide = v))
-        ]),
+          (players.length == 2 ||
+              widget.clips.any((c) => c.report.review?['joints'] != null)))
+        ExpansionTile(
+            title: const Text('Replay settings'),
+            leading: const Icon(Icons.tune),
+            childrenPadding: const EdgeInsets.only(bottom: 10),
+            children: [
+              if (players.length == 2)
+                const Text('Drag or pinch blue to adjust.'),
+              if (canSync)
+                FilterChip(
+                    label: Text(sync ? 'Phase sync' : 'Impact only'),
+                    selected: sync,
+                    onSelected: (v) async {
+                      if (busy) return;
+                      await pause();
+                      if (!mounted) return;
+                      setState(() {
+                        sync = v;
+                        bounds();
+                      });
+                      await seek(position);
+                    }),
+              if (canSync)
+                Text(
+                    sync
+                        ? 'Both swings follow the lime phase markers.'
+                        : 'Original timing, aligned at impact.',
+                    textAlign: TextAlign.center),
+              if (ghost) ...[
+                Row(children: [
+                  const Text('Blue opacity'),
+                  Expanded(
+                      child: Slider(
+                          min: .1,
+                          max: 1,
+                          value: opacity,
+                          onChanged: (x) => setState(() => opacity = x)))
+                ]),
+                Wrap(spacing: 8, children: [
+                  FilterChip(
+                      label: const Text('Both videos'),
+                      selected: dual,
+                      onSelected: (v) => setState(() => dual = v)),
+                  if (confident)
+                    FilterChip(
+                        label: const Text('Differences'),
+                        selected: rings,
+                        onSelected: (v) => setState(() => rings = v)),
+                ]),
+              ],
+              if (!editing &&
+                  widget.clips.any((e) => e.report.review?['joints'] != null))
+                Wrap(spacing: 8, children: [
+                  FilterChip(
+                      selected: showPose,
+                      label: const Text('Skeleton'),
+                      onSelected:
+                          ghost ? null : (v) => setState(() => showPose = v)),
+                  FilterChip(
+                      selected: guide,
+                      label: const Text('Setup lines'),
+                      onSelected: (v) => setState(() => guide = v))
+                ]),
+            ]),
       if (widget.onEdit != null && r.checked && r.frames != null) ...[
         TextButton.icon(
             icon: const Icon(Icons.edit_calendar),

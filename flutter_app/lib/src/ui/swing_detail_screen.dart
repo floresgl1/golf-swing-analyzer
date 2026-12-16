@@ -1,3 +1,5 @@
+import 'review_insights.dart';
+export 'review_insights.dart' show reading;
 import 'best_swing.dart';
 import 'tags.dart';
 import 'package:flutter/material.dart';
@@ -20,19 +22,6 @@ const explanations = {
   'loss_of_posture':
       'Change in the shoulder-to-hip angle from setup to impact. Positive means more upright. Check a down-the-line replay before changing posture.'
 };
-String reading(SwingSession r, String id) {
-  if (r.checked && !r.supports(id)) {
-    return id == 'head_sway' || id == 'reverse_pivot'
-        ? 'Needs face-on'
-        : 'Needs down the line';
-  }
-  final x = r.faults[id]?.value;
-  if (x == null || !x.isFinite) return 'Unavailable';
-  final sign = x > 0 && id != 'head_sway' ? '+' : '';
-  return id == 'loss_of_posture'
-      ? '$sign${x.round()}°'
-      : '$sign${(x * 100).toStringAsFixed(1)}%';
-}
 
 class SwingDetailScreen extends StatefulWidget {
   const SwingDetailScreen(
@@ -43,6 +32,7 @@ class SwingDetailScreen extends StatefulWidget {
       this.path,
       this.reference,
       this.fresh = false,
+      this.history = const [],
       this.reanalyze,
       this.onSaved,
       this.readOnly = false,
@@ -57,6 +47,7 @@ class SwingDetailScreen extends StatefulWidget {
   final String? path;
   final ReplaySource? reference;
   final bool fresh;
+  final List<SwingSession> history;
   final VoidCallback? reanalyze;
   final ValueChanged<SwingSession>? onSaved;
   final bool readOnly;
@@ -70,16 +61,18 @@ class SwingDetailScreen extends StatefulWidget {
 class _Detail extends State<SwingDetailScreen> {
   ReplaySource? best;
   bool overlay = true;
+  late List<SwingSession> history = widget.history;
   @override
   void initState() {
     super.initState();
     best = widget.reference;
-    if (widget.fresh && widget.path != null && benchmarkReady(current)) {
+    if (widget.fresh && current.eligible) {
       BestSwing.forNew(current).then((v) {
-        if (mounted && v != null) {
+        if (mounted) {
           setState(() {
-            best = v;
-            player = GlobalKey<ReviewPlayerState>();
+            history = v.history;
+            best = v.best;
+            if (best != null) player = GlobalKey<ReviewPlayerState>();
           });
         }
       });
@@ -112,6 +105,7 @@ class _Detail extends State<SwingDetailScreen> {
     final focus = r.focusId;
     final paired =
         best != null && widget.path != null && canPair(best!.report, r);
+    final reference = paired && overlay ? best!.report : null;
     final drill =
         focus == null ? null : drillsForFault(focus, widget.drills).firstOrNull;
     final coverage = r.review?['coverage'] as num?;
@@ -205,31 +199,32 @@ class _Detail extends State<SwingDetailScreen> {
                               children: [
                                 if (coverage != null)
                                   Text(
-                                      '${(coverage * 100).round()}% tracked from takeaway to impact'),
+                                      'Swing tracking · ${(coverage * 100).round()}% of frames from takeaway to impact'),
                                 Text('Tempo   ${tempoLabel(r.tempoRatio)}',
                                     style: theme.textTheme.headlineSmall!
                                         .copyWith(
                                             color: c.onPrimary,
                                             fontWeight: FontWeight.bold)),
-                                Text(reviewTiming(r.tempoRatio)
-                                    ? 'Timing looks uncertain. Try filming one full swing.'
-                                    : 'Backswing time divided by downswing time.'),
+                                if (r.eligible)
+                                  Text(recap(r, reference))
+                                else
+                                  Text(reviewTiming(r.tempoRatio)
+                                      ? 'Timing looks uncertain. Try filming one full swing.'
+                                      : 'Backswing time divided by downswing time.'),
                                 if (prev != null && comparable(prev, r))
                                   Text(
                                       'Previous swing   ${tempoLabel(prev.tempoRatio)}')
                               ]))),
+                  if (reference != null) BestTable(r, reference),
                   const SizedBox(height: 16),
-                  Text(
-                      r.swingKind == SwingKind.calibration
-                          ? 'Calibration swing'
-                          : focus == null
-                              ? 'Review your motion'
-                              : 'Explore ${faultLabels[focus]!.toLowerCase()}',
-                      style: theme.textTheme.titleLarge),
-                  const SizedBox(height: 6),
-                  Text(focus == null
-                      ? 'Check the replay before making changes. These estimates depend on the camera angle.'
-                      : 'This measurement crossed an experimental threshold. Watch it in replay before trying the drill.'),
+                  if (r.eligible) ...[
+                    Text('Next rep', style: theme.textTheme.titleLarge),
+                    const SizedBox(height: 5),
+                    Text(nextRep(r, reference)),
+                  ] else
+                    Text(r.swingKind == SwingKind.calibration
+                        ? 'Calibration swing'
+                        : 'Reanalyze the clip to see updated feedback.'),
                   if (drill != null)
                     Card(
                         child: ExpansionTile(
@@ -246,6 +241,12 @@ class _Detail extends State<SwingDetailScreen> {
                               child: const Text('Film another rep'))
                         ])),
                   const SizedBox(height: 16),
+                  if (r.eligible) ...[
+                    Text('Tempo consistency',
+                        style: theme.textTheme.titleMedium),
+                    Text(consistency(r, history)),
+                    const SizedBox(height: 16),
+                  ],
                   Text('Measurements', style: theme.textTheme.titleLarge),
                   const Text(
                       'Distances are percentages of your torso length at setup. Tap a measurement for details.'),
@@ -308,7 +309,7 @@ class _Detail extends State<SwingDetailScreen> {
                           if (r.fps != null) '${r.fps!.toStringAsFixed(1)} fps',
                           if (r.frameCount != null) '${r.frameCount} frames',
                           if (r.poseCoverageFraction != null)
-                            '${(100 * r.poseCoverageFraction!).round()}% tracked across the whole clip',
+                            'Full clip tracking · ${(100 * r.poseCoverageFraction!).round()}% of all frames, including time before and after the swing',
                           if (r.handedness != null) r.handedness!.name,
                           if (r.appVersion != null)
                             'Analyzed with ${r.appVersion}',

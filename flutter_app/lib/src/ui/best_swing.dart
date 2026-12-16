@@ -43,26 +43,32 @@ class BestSwing {
     await tmp.rename(file.path);
   }
 
-  static Future<ReplaySource?> forNew(SwingSession current) async {
+  static Future<({ReplaySource? best, List<SwingSession> history})> forNew(
+      SwingSession current) async {
     try {
       final dir = await getApplicationDocumentsDirectory();
       final id = await BestSwing(dir).read();
-      if (id == null) return null;
-      final clips = await (await ClipStore.forApp()).list();
+
       final revisions = Revisions((await revisionStore(dir).load()).sessions);
       final history = await SwingHistoryStore(
               File('${dir.path}/swing_history.jsonl'),
               legacyFile: File('${dir.path}/swing_history.json'))
           .load();
-      for (final r in [
+      final reports = [
         ...history.sessions.map(revisions.current),
         ...revisions.videos.values
-      ]) {
+      ];
+      if (id == null) return (best: null, history: reports);
+      final clips = await (await ClipStore.forApp()).list();
+      for (final r in reports) {
         if (key(r) != id || !canPair(r, current)) continue;
         final clip = clips.where((c) => c.name == r.clipName).firstOrNull;
-        if (clip != null) return (path: clip.path, report: r);
+        if (clip != null) {
+          return (best: (path: clip.path, report: r), history: reports);
+        }
       }
+      return (best: null, history: reports);
     } catch (_) {/* A missing reference must never block the current replay. */}
-    return null;
+    return (best: null, history: const <SwingSession>[]);
   }
 }

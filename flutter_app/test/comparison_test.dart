@@ -96,6 +96,10 @@ void main() {
             record: (_) {})));
     await tester.pumpAndSettle();
     expect(find.text('Share ghost video'), findsOneWidget);
+    await tester.ensureVisible(find.text('Replay settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Replay settings'));
+    await tester.pumpAndSettle();
     expect(find.text('Phase sync'), findsOneWidget);
     for (final label in [
       'Both videos',

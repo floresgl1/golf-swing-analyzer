@@ -243,6 +243,10 @@ class _SwingsState extends State<SwingsScreen> {
                 ? Replay(e.clip!)
                 : SwingDetailScreen(
                     session: e.report!,
+                    history: entries!
+                        .map((v) => v.report)
+                        .whereType<SwingSession>()
+                        .toList(),
                     reference: best == null
                         ? null
                         : (report: best.report!, path: best.clip!.path),

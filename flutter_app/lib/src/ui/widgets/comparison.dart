@@ -108,34 +108,13 @@ class Framing {
     final scale = math.min(
         viewport.width / bounds.width, viewport.height / bounds.height);
     final center = viewport.center(Offset.zero);
-    final b = bodies[n], base = bodies.first;
-    // Keep the reference footage under the viewport whenever the motion
-    // envelope allows it. The same translation applies to both golfers.
-    double axis(double length, double lo, double hi, double edge, double far) {
-      final preferred = (length - (lo + hi) * scale) / 2;
-      final min = math.max(-lo * scale, length - far * scale);
-      final max = math.min(length - hi * scale, edge * scale);
-      if (min <= max) return preferred.clamp(min, max);
-      // When pillarboxing is unavoidable, balance the exposed margins,
-      // leaving all tracked positions inside the viewport.
-      final middle = (length + (edge - far) * scale) / 2;
-      return middle.clamp(
-          -lo * scale, math.max(-lo * scale, length - hi * scale));
-    }
-
-    final origin = Offset(
-        axis(
-            viewport.width,
-            bounds.left,
-            bounds.right,
-            base.anchor.dx / base.height,
-            (base.size.width - base.anchor.dx) / base.height),
-        axis(
-            viewport.height,
-            bounds.top,
-            bounds.bottom,
-            base.anchor.dy / base.height,
-            (base.size.height - base.anchor.dy) / base.height));
+    final b = bodies[n];
+    // Anchor the address stance in the middle, allowing asymmetric padding
+    // when the golfer stood near the edge of the actual recording.
+    final left = -bounds.left * scale;
+    final right = viewport.width - bounds.right * scale;
+    final origin = Offset(center.dx.clamp(left, math.max(left, right)),
+        center.dy - bounds.center.dy * scale);
     final top = origin - b.anchor * (scale / b.height);
     return (center +
             (top - center) * zoom +
@@ -144,20 +123,37 @@ class Framing {
   }
 }
 
+class JointOffset {
+  final int index;
+  final Offset center, delta;
+  JointOffset(this.index, this.center, this.delta);
+  String get name => switch (index) {
+        0 || 1 => 'Shoulder',
+        2 || 3 => 'Hip',
+        6 || 7 => 'Wrist',
+        8 || 9 => 'Knee',
+        _ => 'Head'
+      };
+  String get direction {
+    final horizontal = delta.dx < 0 ? 'left' : 'right';
+    final vertical = delta.dy < 0 ? 'higher' : 'lower';
+    if (delta.dx.abs() > 2 * delta.dy.abs()) return 'farther $horizontal';
+    if (delta.dy.abs() > 2 * delta.dx.abs()) return vertical;
+    return '$vertical and farther $horizontal';
+  }
+
+  String get explanation =>
+      'The blue ${name.toLowerCase()} is $direction than the lime one in this camera view. The gap persists across nearby frames. Check the camera position, setup and phase markers before changing your swing.';
+}
+
 class Differences extends CustomPainter {
   final List<SwingSession> reports;
   final List<int> frames;
   final Framing fit;
   Differences(this.reports, this.frames, this.fit);
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = Colors.amber
-      ..strokeWidth = 2
-      ..style = PaintingStyle.stroke;
-    final rect = fit.rect(0, size);
-    final scale =
-        rect.height / fit.bodies.first.size.height * fit.bodies.first.height;
+  List<JointOffset> offsets(Size size) {
+    final result = <JointOffset>[];
+    final box = fit.rect(1, size);
     for (final j in [0, 1, 2, 3, 6, 7, 8, 9, 12]) {
       Offset? delta;
       bool stable = true;
@@ -179,12 +175,27 @@ class Differences extends CustomPainter {
       }
       if (stable) {
         final p = joint(reports.last, frames.last, j)!;
-        final box = fit.rect(1, size);
-        canvas.drawCircle(
+        final a = joint(reports.first, frames.first, j)!;
+        result.add(JointOffset(
+            j,
             box.topLeft + p * (box.height / fit.bodies.last.size.height),
-            (scale * .025).clamp(5, 14),
-            paint);
+            fit.bodies.last.normalize(p) - fit.bodies.first.normalize(a)));
       }
+    }
+    return result;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.amber
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke;
+    final scale = fit.rect(0, size).height /
+        fit.bodies.first.size.height *
+        fit.bodies.first.height;
+    for (final gap in offsets(size)) {
+      canvas.drawCircle(gap.center, (scale * .025).clamp(5, 14), paint);
     }
   }
 
