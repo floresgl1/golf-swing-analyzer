@@ -30,10 +30,13 @@ void main() {
               difficulty: 'beginner',
               equipment: 'None')
         ], record: (id) => target = id)));
-    await tester.tap(find.byType(ExpansionTile).first);
+    await tester.tap(find.text('Start guided practice'));
     await tester.pumpAndSettle();
     expect(find.text('My drill'), findsOneWidget);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -1000));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Record with this focus'));
+    await tester.pumpAndSettle();
     expect(target, 'head_sway');
   });
 

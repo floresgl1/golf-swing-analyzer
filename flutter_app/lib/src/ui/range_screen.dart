@@ -330,7 +330,10 @@ class _RangeState extends State<RangeScreen> with WidgetsBindingObserver {
       if (p['interval'] is int && [0, 1, 3, 5].contains(p['interval'])) {
         interval = p['interval'];
       }
-      if (['Face-on', 'Down the line'].contains(p['view'])) view = p['view'];
+      if (widget.focus == null &&
+          ['Face-on', 'Down the line'].contains(p['view'])) {
+        view = p['view'];
+      }
     } catch (_) {/* First launch or unreadable settings. */}
     if (mounted) await configure(lens, level);
   }

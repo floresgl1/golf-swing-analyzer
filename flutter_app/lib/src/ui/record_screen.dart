@@ -224,6 +224,9 @@ class _RecordScreenState extends State<RecordScreen> {
   void initState() {
     super.initState();
     _targeting = widget.initialFocus;
+    if (["loss_of_posture", "early_extension"].contains(_targeting)) {
+      view = "Down the line";
+    }
     _handedness = widget.participant.handedness ?? Handedness.right;
     if (widget.cameras.isNotEmpty) {
       _setupCamera(widget.cameras.first);
