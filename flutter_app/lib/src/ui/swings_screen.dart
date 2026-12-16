@@ -1,3 +1,6 @@
+import 'batch_screen.dart';
+import '../services/batch_review.dart';
+export '../services/batch_review.dart' show Entry;
 import 'dart:convert';
 import '../analysis/participant.dart';
 import '../analysis/reanalysis.dart';
@@ -37,13 +40,6 @@ class SwingsScreen extends StatefulWidget {
   @override
   State<SwingsScreen> createState() => _SwingsState();
 }
-
-typedef Entry = ({
-  SwingSession? report,
-  StoredClip? clip,
-  DateTime time,
-  String id
-});
 
 class _SwingsState extends State<SwingsScreen> {
   List<Entry>? entries;
@@ -164,6 +160,21 @@ class _SwingsState extends State<SwingsScreen> {
     }
   }
 
+  Future<void> batch(List<Entry> videos) async {
+    final retry = await Navigator.push(
+        context,
+        MaterialPageRoute<String>(
+            builder: (_) => BatchScreen(
+                items: videos,
+                participant: widget.participant,
+                drills: widget.drills)));
+    if (!mounted) return;
+    await load();
+    if (!mounted || retry == null) return;
+    final item = entries?.where((e) => e.id == retry).firstOrNull;
+    if (item != null) await reanalyze(item);
+  }
+
   Future<void> reanalyze(Entry e) async {
     final clip = e.clip;
     if (clip == null) return;
@@ -217,6 +228,7 @@ class _SwingsState extends State<SwingsScreen> {
   @override
   Widget build(BuildContext context) {
     final home = widget.home, all = entries ?? <Entry>[];
+    final videos = all.where((e) => e.clip != null).toList();
     final reports = all.where((e) => e.report != null);
     final history = reports.map((e) => e.report!).toList();
     final focus = reports
@@ -348,6 +360,15 @@ class _SwingsState extends State<SwingsScreen> {
                             child: const Text('All swings'))
                       ])
                     ] else ...[
+                      if (!comparing && videos.isNotEmpty)
+                        Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: FilledButton.icon(
+                                icon: const Icon(
+                                    Icons.auto_awesome_motion_outlined),
+                                onPressed: () => batch(videos),
+                                label:
+                                    Text('Reanalyze all (${videos.length})'))),
                       Wrap(spacing: 6, children: [
                         for (final name in [
                           'All',
