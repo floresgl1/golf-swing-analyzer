@@ -1,4 +1,6 @@
 import 'dart:io';
+import '../analysis/reanalysis.dart';
+import '../services/swing_analyzer.dart';
 import '../analysis/tracking.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
@@ -12,6 +14,13 @@ import '../models/drill.dart';
 import 'analyzing_screen.dart';
 import 'theme/app_theme.dart';
 
+typedef SavedSwing = ({
+  String id,
+  String name,
+  DateTime recorded,
+  SwingSession? previous
+});
+
 /// Quick preview of the recorded clip before committing to analysis.
 ///
 /// Shows the video so the golfer can confirm the framing was right before
@@ -22,11 +31,13 @@ import 'theme/app_theme.dart';
 /// transcoded to a fresh temporary file before the clip store takes ownership.
 class SwingPreviewScreen extends StatefulWidget {
   final String initialView;
+  final SavedSwing? saved;
   final ValueChanged<String?> record;
   const SwingPreviewScreen({
     super.key,
     required this.videoPath,
     this.imported = false,
+    this.saved,
     required this.initialView,
     required this.record,
     required this.drills,
@@ -55,7 +66,9 @@ class SwingPreviewScreen extends StatefulWidget {
 class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
   late final VideoPlayerController _controller;
   late String view = widget.initialView;
-  String club = 'Club';
+  late String club = widget.saved?.previous?.club ?? 'Club';
+  late Handedness hand = widget.handedness;
+  String progress = 'Preparing clip…';
   bool _initialized = false;
   bool _error = false;
   bool _working = false;
@@ -68,7 +81,19 @@ class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
     _controller.initialize().then((_) {
       if (!mounted) return;
       final ms = _controller.value.duration.inMilliseconds.toDouble();
-      if (ms > 1000) _window = RangeValues(0, ms.clamp(0, 12000).toDouble());
+      if (ms > 1000) {
+        final prior = widget.saved?.previous;
+        final start =
+            (prior?.sourceStartMs ?? 0).clamp(0, ms - 1000).toDouble();
+        _window = RangeValues(
+            start,
+            (start + (prior?.sourceDurationMs ?? 12000))
+                .clamp(start + 1000, ms)
+                .toDouble());
+        if (start > 0) {
+          _controller.seekTo(Duration(milliseconds: start.round()));
+        }
+      }
       _controller.setLooping(true);
       _controller.play();
       setState(() => _initialized = true);
@@ -79,13 +104,19 @@ class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
     _controller.addListener(_onPlayback);
   }
 
+  bool _loopSeeking = false;
   void _onPlayback() {
     if (!mounted) return;
     final w = _window;
     if (w != null &&
+        !_loopSeeking &&
         _controller.value.isPlaying &&
-        _controller.value.position.inMilliseconds >= w.end) {
-      _controller.seekTo(Duration(milliseconds: w.start.round()));
+        (_controller.value.position.inMilliseconds >= w.end ||
+            _controller.value.position.inMilliseconds < w.start - 100)) {
+      _loopSeeking = true;
+      _controller
+          .seekTo(Duration(milliseconds: w.start.round()))
+          .whenComplete(() => _loopSeeking = false);
     }
     setState(() {});
   }
@@ -109,9 +140,72 @@ class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
     }
   }
 
+  Future<void> _runSaved(SavedSwing saved) async {
+    final prior = saved.previous;
+    final analyzer = SwingAnalyzer(
+        drills: widget.drills,
+        handedness: hand,
+        participantId: prior?.participantId ?? widget.participantId,
+        captureSessionId: prior?.captureSessionId);
+    final start = _window?.start.round() ?? 0;
+    final length =
+        (_window?.end.round() ?? _controller.value.duration.inMilliseconds) -
+            start;
+    void problem(String text) {
+      if (!mounted) return;
+      setState(() => _working = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$text Your saved swing is unchanged.')));
+    }
+
+    try {
+      await _controller.pause();
+      final result = await analyzer.analyze(widget.videoPath,
+          startMs: start,
+          durationMs: length,
+          clipName: saved.name,
+          view: view,
+          club: club,
+          targeting: prior?.targeting,
+          swingKind: prior?.swingKind ?? SwingKind.natural,
+          calibrationFault: prior?.calibrationFault,
+          onProgress: (stage, fraction) {
+        if (mounted) {
+          setState(() => progress = switch (stage) {
+                AnalysisStage.extractingFrames => 'Reading saved video…',
+                AnalysisStage.detectingPose =>
+                  'Tracking · ${(fraction * 100).round()}%',
+                AnalysisStage.computingReport => 'Building report…'
+              });
+        }
+      });
+      if (!mounted) return;
+      final revision = asRevision(result.session,
+          id: saved.id,
+          recorded: saved.recorded,
+          startMs: start,
+          durationMs: length);
+      await revisionStore(await getApplicationDocumentsDirectory())
+          .append(revision);
+      if (mounted) Navigator.pop(context, revision);
+    } on SwingAnalysisException catch (e) {
+      problem(
+          'Try adjusting the selection. ${e.reason ?? "Tracking was unclear"}.');
+    } catch (_) {
+      problem('Could not complete reanalysis. Check storage and try again.');
+    } finally {
+      await analyzer.dispose();
+    }
+  }
+
   Future<void> _analyze() async {
     if (_working) return;
     setState(() => _working = true);
+    final saved = widget.saved;
+    if (saved != null) {
+      await _runSaved(saved);
+      return;
+    }
     String path = widget.videoPath;
     final w = _window;
     if (widget.imported ||
@@ -184,211 +278,245 @@ class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
   Widget build(BuildContext context) {
     final sc = SwingColors.of(context);
 
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          // Video preview — fills the screen.
-          if (_initialized)
-            GestureDetector(
-              onTap: _togglePlayPause,
-              child: Center(
-                child: AspectRatio(
-                  aspectRatio: _controller.value.aspectRatio,
-                  child: VideoPlayer(_controller),
-                ),
-              ),
-            )
-          else if (_error)
-            Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.error_outline,
-                      size: 48, color: Theme.of(context).colorScheme.error),
-                  Gap.md,
-                  Text(
-                    'Couldn\'t load the preview.',
-                    style: TextStyle(color: sc.onScrim),
+    return PopScope(
+        canPop: !_working || widget.saved == null,
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Video preview — fills the screen.
+              if (_initialized)
+                GestureDetector(
+                  onTap: _working ? null : _togglePlayPause,
+                  child: Center(
+                    child: AspectRatio(
+                      aspectRatio: _controller.value.aspectRatio,
+                      child: VideoPlayer(_controller),
+                    ),
                   ),
-                ],
-              ),
-            )
-          else
-            const Center(child: CircularProgressIndicator()),
-
-          // Playback state overlay — shows a play icon when paused.
-          if (_initialized && !_controller.value.isPlaying)
-            IgnorePointer(
-              child: Center(
-                child: Container(
-                  width: 56,
-                  height: 56,
-                  decoration: BoxDecoration(
-                    color: sc.scrim.withValues(alpha: 0.7),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    Icons.play_arrow_rounded,
-                    size: 36,
-                    color: sc.onScrim,
-                  ),
-                ),
-              ),
-            ),
-
-          // Top bar — "Record again" button.
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Row(
-                  children: [
-                    TextButton.icon(
-                      onPressed:
-                          _working ? null : () => Navigator.of(context).pop(),
-                      icon: Icon(Icons.arrow_back, color: sc.onScrim, size: 20),
-                      label: Text(
-                        'Back',
+                )
+              else if (_error)
+                Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.error_outline,
+                          size: 48, color: Theme.of(context).colorScheme.error),
+                      Gap.md,
+                      Text(
+                        'Couldn\'t load the preview.',
                         style: TextStyle(color: sc.onScrim),
                       ),
-                    ),
-                    const Spacer(),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: sc.scrim,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Text(
-                        'Check your clip',
-                        style: TextStyle(
-                          color: sc.onScrim.withValues(alpha: 0.8),
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+                    ],
+                  ),
+                )
+              else
+                const Center(child: CircularProgressIndicator()),
 
-          // Bottom — "Analyze" button, always visible.
-          Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            child: SafeArea(
-              top: false,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Colors.transparent, sc.scrim],
+              // Playback state overlay — shows a play icon when paused.
+              if (_initialized && !_controller.value.isPlaying)
+                IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color: sc.scrim.withValues(alpha: 0.7),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.play_arrow_rounded,
+                        size: 36,
+                        color: sc.onScrim,
+                      ),
+                    ),
                   ),
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                        color: sc.scrim,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        child: Wrap(spacing: 14, children: [
-                          for (final values in [views, clubs])
-                            DropdownButton<String>(
-                                value: values == views ? view : club,
-                                items: [
-                                  for (final v in values)
-                                    DropdownMenuItem(
-                                        value: v,
-                                        child: Text(v == 'Unknown'
-                                            ? 'Camera angle'
-                                            : v))
-                                ],
-                                onChanged: _working
-                                    ? null
-                                    : (v) => setState(() {
-                                          if (values == views) {
-                                            view = v!;
-                                          } else {
-                                            club = v!;
-                                          }
-                                        }))
-                        ])),
-                    if (_window case final w?) ...[
-                      Text(
-                          'Select one swing · ${(w.start / 1000).toStringAsFixed(1)}–${(w.end / 1000).toStringAsFixed(1)} s',
-                          style: TextStyle(color: sc.onScrim)),
-                      RangeSlider(
-                          values: w,
-                          max: _controller.value.duration.inMilliseconds
-                              .toDouble(),
-                          onChanged: _working
+
+              // Top bar — "Record again" button.
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Row(
+                      children: [
+                        TextButton.icon(
+                          onPressed: _working
                               ? null
-                              : (v) {
-                                  final duration = _controller
-                                      .value.duration.inMilliseconds
-                                      .toDouble();
-                                  final startMoved = v.start != w.start;
-                                  final start = startMoved
-                                      ? v.start
-                                          .clamp(0.0, duration - 1000)
-                                          .toDouble()
-                                      : (v.end - 12000)
-                                          .clamp(w.start, duration)
-                                          .toDouble();
-                                  final end = (startMoved ? w.end : v.end)
-                                      .clamp(start + 1000, start + 12000)
-                                      .toDouble()
-                                      .clamp(0.0, duration)
-                                      .toDouble();
-                                  setState(
-                                      () => _window = RangeValues(start, end));
-                                  _controller.pause();
-                                  _controller.seekTo(Duration(
-                                      milliseconds:
-                                          (startMoved ? start : end - 1)
-                                              .round()));
-                                })
-                    ],
-                    // Progress bar.
-                    if (_initialized)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 16),
-                        child: _MiniProgress(controller: _controller),
-                      ),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: FilledButton.icon(
-                        onPressed: !_working &&
-                                (_initialized || (_error && !widget.imported))
-                            ? _analyze
-                            : null,
-                        icon: const Icon(Icons.analytics_outlined),
-                        label: Text(_working
-                            ? 'Preparing clip…'
-                            : 'Analyze this swing'),
-                      ),
+                              : () => Navigator.of(context).pop(),
+                          icon: Icon(Icons.arrow_back,
+                              color: sc.onScrim, size: 20),
+                          label: Text(
+                            'Back',
+                            style: TextStyle(color: sc.onScrim),
+                          ),
+                        ),
+                        const Spacer(),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: sc.scrim,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Text(
+                            widget.saved == null
+                                ? 'Check your clip'
+                                : 'Reanalyze · Original kept',
+                            style: TextStyle(
+                              color: sc.onScrim.withValues(alpha: 0.8),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
+
+              // Bottom — "Analyze" button, always visible.
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  top: false,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.transparent, sc.scrim],
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                            color: sc.scrim,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: Wrap(spacing: 14, children: [
+                              if (widget.saved != null)
+                                DropdownButton<Handedness>(
+                                    value: hand,
+                                    items: [
+                                      for (final h in Handedness.values)
+                                        DropdownMenuItem(
+                                            value: h,
+                                            child: Text(h == Handedness.right
+                                                ? 'Right'
+                                                : 'Left'))
+                                    ],
+                                    onChanged: _working
+                                        ? null
+                                        : (h) => setState(() => hand = h!)),
+                              for (final values in [views, clubs])
+                                DropdownButton<String>(
+                                    value: values == views ? view : club,
+                                    items: [
+                                      for (final v in values)
+                                        DropdownMenuItem(
+                                            value: v,
+                                            child: Text(v == 'Unknown'
+                                                ? 'Camera angle'
+                                                : v))
+                                    ],
+                                    onChanged: _working
+                                        ? null
+                                        : (v) => setState(() {
+                                              if (values == views) {
+                                                view = v!;
+                                              } else {
+                                                club = v!;
+                                              }
+                                            }))
+                            ])),
+                        if (widget.saved != null &&
+                            _initialized &&
+                            _controller.value.duration.inSeconds >= 12)
+                          Container(
+                              color: sc.scrim,
+                              padding: const EdgeInsets.all(6),
+                              child: const Text(
+                                  'Drag the right handle to reach later footage. Include setup through finish.')),
+                        if (_window case final w?) ...[
+                          Text(
+                              'Select one swing · ${(w.start / 1000).toStringAsFixed(1)}–${(w.end / 1000).toStringAsFixed(1)} s',
+                              style: TextStyle(color: sc.onScrim)),
+                          RangeSlider(
+                              values: w,
+                              max: _controller.value.duration.inMilliseconds
+                                  .toDouble(),
+                              onChanged: _working
+                                  ? null
+                                  : (v) {
+                                      final duration = _controller
+                                          .value.duration.inMilliseconds
+                                          .toDouble();
+                                      final startMoved = v.start != w.start;
+                                      final start = startMoved
+                                          ? v.start
+                                              .clamp(0.0, duration - 1000)
+                                              .toDouble()
+                                          : (v.end - 12000)
+                                              .clamp(w.start, duration)
+                                              .toDouble();
+                                      final end = (startMoved ? w.end : v.end)
+                                          .clamp(start + 1000, start + 12000)
+                                          .toDouble()
+                                          .clamp(0.0, duration)
+                                          .toDouble();
+                                      setState(() =>
+                                          _window = RangeValues(start, end));
+                                      _controller.pause();
+                                      _controller.seekTo(Duration(
+                                          milliseconds:
+                                              (startMoved ? start : end - 1)
+                                                  .round()));
+                                    })
+                        ],
+                        // Progress bar.
+                        if (_initialized)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            child: _MiniProgress(controller: _controller),
+                          ),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 52,
+                          child: FilledButton.icon(
+                            onPressed: !_working &&
+                                    (_initialized ||
+                                        (_error &&
+                                            !widget.imported &&
+                                            widget.saved == null))
+                                ? _analyze
+                                : null,
+                            icon: const Icon(Icons.analytics_outlined),
+                            label: Text(_working
+                                ? progress
+                                : widget.saved != null
+                                    ? 'Reanalyze swing'
+                                    : 'Analyze this swing'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
-    );
+        ));
   }
 }
 

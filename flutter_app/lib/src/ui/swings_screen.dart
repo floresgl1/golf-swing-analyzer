@@ -1,4 +1,7 @@
 import 'dart:convert';
+import '../analysis/participant.dart';
+import '../analysis/reanalysis.dart';
+import 'swing_preview_screen.dart';
 import '../analysis/tracking.dart';
 import 'progress.dart';
 import 'widgets/review_player.dart';
@@ -21,10 +24,14 @@ class SwingsScreen extends StatefulWidget {
       {super.key,
       required this.drills,
       required this.record,
+      required this.participant,
+      required this.captureId,
       required this.home,
       required this.go});
   final List<Drill> drills;
   final ValueChanged<String?> record;
+  final Participant participant;
+  final String captureId;
   final bool home;
   final ValueChanged<int> go;
   @override
@@ -40,6 +47,7 @@ typedef Entry = ({
 
 class _SwingsState extends State<SwingsScreen> {
   List<Entry>? entries;
+  final originals = <String, SwingSession>{};
   final stars = <String>{};
   final selected = <String>{};
   late File prefs;
@@ -97,16 +105,37 @@ class _SwingsState extends State<SwingsScreen> {
               legacyFile: File('${dir.path}/swing_history.json'))
           .load();
       partial = history.skippedLines > 0 || history.recoveredFromCorruption;
+      var revisions = Revisions([]);
+      try {
+        final stored = await revisionStore(dir).load();
+        revisions = Revisions(stored.sessions);
+        partial = partial ||
+            stored.skippedLines > 0 ||
+            stored.recoveredFromCorruption;
+      } catch (_) {
+        partial = true;
+      }
+      originals.clear();
+      for (final (i, r) in history.sessions.indexed) {
+        originals[historyId(r, i)] = r;
+      }
       final files = {
         for (final c in await (await ClipStore.forApp()).list()) c.name: c
       };
       final all = <Entry>[
-        for (final (i, r) in history.sessions.indexed)
+        for (final (id, r) in originals.entries.map((e) => (e.key, e.value)))
+          (
+            report: revisions.current(r),
+            clip: files.remove(r.clipName),
+            time: r.timestamp,
+            id: id
+          ),
+        for (final r in revisions.videos.values)
           (
             report: r,
             clip: files.remove(r.clipName),
             time: r.timestamp,
-            id: '${r.timestamp.toIso8601String()}-$i'
+            id: r.clipName!
           ),
         for (final c in files.values)
           (report: null, clip: c, time: c.modified, id: c.name)
@@ -135,6 +164,35 @@ class _SwingsState extends State<SwingsScreen> {
     }
   }
 
+  Future<void> reanalyze(Entry e) async {
+    final clip = e.clip;
+    if (clip == null) return;
+    final result = await Navigator.push(
+        context,
+        MaterialPageRoute<SwingSession>(
+            builder: (_) => SwingPreviewScreen(
+                videoPath: clip.path,
+                saved: (
+                  name: clip.name,
+                  id: e.id,
+                  recorded: e.time,
+                  previous: e.report
+                ),
+                drills: widget.drills,
+                record: widget.record,
+                participantId: widget.participant.id,
+                captureSessionId: widget.captureId,
+                initialView: e.report?.view ?? 'Unknown',
+                handedness: e.report?.handedness ??
+                    widget.participant.handedness ??
+                    Handedness.right)));
+    if (!mounted || result == null) return;
+    final updated = (clip: clip, id: e.id, report: result, time: e.time);
+    setState(() =>
+        entries = [for (final old in entries!) old.id == e.id ? updated : old]);
+    open(updated);
+  }
+
   void open(Entry e, {bool video = false}) {
     Navigator.push(
         context,
@@ -143,6 +201,14 @@ class _SwingsState extends State<SwingsScreen> {
                 ? Replay(e.clip!)
                 : SwingDetailScreen(
                     session: e.report!,
+                    original:
+                        e.report?.sourceId == null ? null : originals[e.id],
+                    reanalyze: e.clip == null
+                        ? null
+                        : () {
+                            Navigator.pop(context);
+                            reanalyze(e);
+                          },
                     path: e.clip?.path,
                     drills: widget.drills,
                     record: widget.record)));
@@ -334,7 +400,8 @@ class _SwingsState extends State<SwingsScreen> {
                                   : InkWell(
                                       onTap: () => open(e, video: true),
                                       child: Thumb(
-                                          key: ValueKey(e.clip!.path),
+                                          key: ValueKey(
+                                              (e.clip!.path, e.report?.review?['analyzed_at'])),
                                           report: e.report,
                                           clip: e.clip!)),
                               title: Text(
@@ -349,9 +416,7 @@ class _SwingsState extends State<SwingsScreen> {
                               trailing: IconButton(
                                   tooltip: 'Favorite',
                                   icon: Icon(
-                                      stars.contains(e.id)
-                                          ? Icons.star
-                                          : Icons.star_border,
+                                      stars.contains(e.id) ? Icons.star : Icons.star_border,
                                       color: scheme.primary),
                                   onPressed: () => toggle(e.id)),
                               onTap: () => open(e, video: filter == 'Videos')),
@@ -371,6 +436,15 @@ class _SwingsState extends State<SwingsScreen> {
                                         ? Icons.check_box
                                         : Icons.check_box_outline_blank),
                                     label: const Text('Compare')),
+                              if (!comparing && e.clip != null)
+                                Flexible(
+                                    flex: 8,
+                                    child: TextButton.icon(
+                                        onPressed: () => reanalyze(e),
+                                        icon: const Icon(Icons.refresh),
+                                        label: Text(e.report == null
+                                            ? 'Analyze video'
+                                            : 'Reanalyze'))),
                               const Spacer(),
                               if (e.clip != null && !comparing)
                                 IconButton(

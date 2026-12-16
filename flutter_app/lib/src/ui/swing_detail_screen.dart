@@ -39,6 +39,8 @@ class SwingDetailScreen extends StatefulWidget {
       required this.drills,
       required this.record,
       this.path,
+      this.reanalyze,
+      this.original,
       this.failed = false,
       this.stills,
       this.previous});
@@ -47,6 +49,8 @@ class SwingDetailScreen extends StatefulWidget {
   final List<Drill> drills;
   final ValueChanged<String?> record;
   final String? path;
+  final VoidCallback? reanalyze;
+  final SwingSession? original;
   final bool failed;
   final List<KeyFrame>? stills;
   @override
@@ -88,11 +92,34 @@ class _Detail extends State<SwingDetailScreen> {
                         child: Padding(
                             padding: EdgeInsets.all(16),
                             child: Text(
-                                'Earlier analysis · Tracking at key positions was not verified. Record again for updated checks.'))),
+                                'Earlier analysis · Tracking at key positions was not verified.'))),
+                  if (widget.reanalyze != null || widget.original != null)
+                    Wrap(spacing: 8, children: [
+                      if (widget.reanalyze != null)
+                        OutlinedButton.icon(
+                            onPressed: widget.reanalyze,
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Reanalyze')),
+                      if (widget.original != null)
+                        TextButton(
+                            onPressed: () {
+                              player.currentState?.pause();
+                              Navigator.push(
+                                  context,
+                                  MaterialPageRoute<void>(
+                                      builder: (_) => SwingDetailScreen(
+                                          session: widget.original!,
+                                          path: widget.path,
+                                          drills: widget.drills,
+                                          record: widget.record)));
+                            },
+                            child: const Text('View original report'))
+                    ]),
                   if (widget.path != null)
                     ReviewPlayer([(path: widget.path!, report: r)], key: player)
                   else
-                    const Text('Video unavailable.'),
+                    const Text(
+                        'Original video unavailable. Reanalysis requires the saved clip.'),
                   if (widget.stills?.isNotEmpty == true)
                     ExpansionTile(
                         title: const Text('Key positions'),

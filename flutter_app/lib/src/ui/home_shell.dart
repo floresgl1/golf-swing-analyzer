@@ -85,6 +85,8 @@ class _HomeShellState extends State<HomeShell> {
     return Scaffold(
       body: [
         SwingsScreen(
+            participant: _participant,
+            captureId: widget.captureSession.id,
             drills: widget.drills,
             record: (id) {
               _go(1);
@@ -100,6 +102,8 @@ class _HomeShellState extends State<HomeShell> {
             participant: _participant,
             captureSession: widget.captureSession),
         SwingsScreen(
+            participant: _participant,
+            captureId: widget.captureSession.id,
             drills: widget.drills,
             record: (id) {
               _go(1);

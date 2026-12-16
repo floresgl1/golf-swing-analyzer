@@ -82,6 +82,7 @@ class CorpusExporter {
   /// whoever receives them.
   static const List<String> corpusFileNames = [
     'swing_history.jsonl',
+    'swing_revisions.jsonl',
     'participant.json',
     // Clips the app refused to report on. Exported alongside the swings
     // because a gate whose rejections never leave the device cannot be

@@ -115,10 +115,13 @@ class SwingAnalyzer {
     String? clipName,
     String view = 'Unknown',
     String club = 'Club',
+    int startMs = 0,
+    int? durationMs,
     ProgressCallback? onProgress,
   }) async {
     onProgress?.call(AnalysisStage.extractingFrames, 0);
-    final extracted = await _frameExtractor.extract(videoPath);
+    final extracted = await _frameExtractor.extract(videoPath,
+        startMs: startMs, durationMs: durationMs);
     try {
       final features = <FrameFeatures>[];
       final total = extracted.framePaths.length;
@@ -145,11 +148,14 @@ class SwingAnalyzer {
       // Preserve address / top / impact stills before the working directory
       // is cleaned up. These are the frames the golfer sees on the report —
       // the visual evidence that the numbers came from a real observation.
-      final keyFrames = await _preserveKeyFrames(
-        extracted.framePaths,
-        analysis.phases,
-        features,
-      );
+      // Reanalysis uses the original video for replay. Skip extra stills.
+      final keyFrames = durationMs != null
+          ? null
+          : await _preserveKeyFrames(
+              extracted.framePaths,
+              analysis.phases,
+              features,
+            );
 
       return SwingAnalysis(
         phases: analysis.phases,
