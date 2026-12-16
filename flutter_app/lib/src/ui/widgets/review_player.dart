@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../../analysis/reanalysis.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
@@ -10,7 +11,7 @@ typedef ReplaySource = ({SwingSession report, String path});
 const phaseNames = ['Address', 'Top', 'Impact', 'Finish'];
 
 int eventMs(SwingSession r, int event) =>
-    r.checked ? (r.marks[event] * 1000 / r.fps!).round() : 0;
+    r.checked ? r.sourceStartMs + (r.marks[event] * 1000 / r.fps!).round() : 0;
 
 class ReviewPlayer extends StatefulWidget {
   const ReviewPlayer(this.clips, {super.key});
@@ -48,8 +49,14 @@ class ReviewPlayerState extends State<ReviewPlayer> {
       if (!mounted) return;
       end = players.first.value.duration.inMilliseconds;
       for (final (n, v) in players.indexed) {
-        start = math.max(start, -offset(n));
-        end = math.min(end, v.value.duration.inMilliseconds - offset(n));
+        final report = widget.clips[n].report;
+        final duration = v.value.duration.inMilliseconds;
+        final first = aligned ? report.sourceStartMs : 0;
+        final last = aligned
+            ? math.min(duration, first + (report.sourceDurationMs ?? duration))
+            : duration;
+        start = math.max(start, first - offset(n));
+        end = math.min(end, last - offset(n));
         await v.setVolume(0);
         await v.setPlaybackSpeed(speed);
       }
@@ -145,7 +152,10 @@ class ReviewPlayerState extends State<ReviewPlayer> {
                     CustomPaint(
                         painter: PoseLines(
                             r,
-                            ((position + offset(n)) * r.fps! / 1000).round(),
+                            ((position + offset(n) - r.sourceStartMs) *
+                                    r.fps! /
+                                    1000)
+                                .round(),
                             showPose,
                             guide)),
                 ]))));

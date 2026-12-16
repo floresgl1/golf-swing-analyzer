@@ -29,7 +29,8 @@ class ExtractedFrames {
 
 class FrameExtractor {
   /// Extract all frames of [videoPath] as JPEGs and report the video's fps.
-  Future<ExtractedFrames> extract(String videoPath) async {
+  Future<ExtractedFrames> extract(String videoPath,
+      {int startMs = 0, int? durationMs}) async {
     final fps = await _probeFps(videoPath);
     final tempRoot = await getTemporaryDirectory();
     final workingDir = await Directory(
@@ -40,8 +41,10 @@ class FrameExtractor {
     // temporal order. -qscale:v 2 keeps the JPEGs high quality for detection.
     final pattern = p.join(workingDir.path, 'frame_%05d.jpg');
     final session = await FFmpegKit.executeWithArguments([
+      if (startMs > 0) ...['-ss', '${startMs / 1000}'],
       '-i',
       videoPath,
+      if (durationMs != null) ...['-t', '${durationMs / 1000}'],
       '-map',
       '0:v:0',
       '-vsync',
