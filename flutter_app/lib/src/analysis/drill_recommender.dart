@@ -18,9 +18,9 @@ const Map<String, int> difficultyOrder = {
 /// Human-friendly labels for the fault ids.
 const Map<String, String> faultLabels = {
   faultHeadSway: 'Head sway',
-  faultReversePivot: 'Reverse pivot',
-  faultEarlyExtension: 'Early extension',
-  faultLossOfPosture: 'Loss of posture',
+  faultReversePivot: 'Head lean',
+  faultEarlyExtension: 'Hip rise',
+  faultLossOfPosture: 'Torso tilt change',
 };
 
 /// Parse the drill library JSON (the decoded top-level map of `drills.json`)

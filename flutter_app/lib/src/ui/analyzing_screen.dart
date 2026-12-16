@@ -26,6 +26,9 @@ class AnalyzingScreen extends StatefulWidget {
     super.key,
     required this.videoPath,
     required this.drills,
+    required this.record,
+    required this.club,
+    required this.view,
     required this.handedness,
     required this.participantId,
     required this.captureSessionId,
@@ -36,6 +39,8 @@ class AnalyzingScreen extends StatefulWidget {
 
   final String videoPath;
   final List<Drill> drills;
+  final String club, view;
+  final ValueChanged<String?> record;
 
   /// Anonymous golfer this swing belongs to.
   final String participantId;
@@ -151,6 +156,8 @@ class _AnalyzingScreenState extends State<AnalyzingScreen> {
         swingKind: widget.swingKind,
         calibrationFault: widget.calibrationFault,
         clipName: clip?.name,
+        view: widget.view,
+        club: widget.club,
         onProgress: (stage, fraction) {
           if (!mounted) return;
           setState(() {
@@ -188,6 +195,8 @@ class _AnalyzingScreenState extends State<AnalyzingScreen> {
         MaterialPageRoute<void>(
           builder: (_) => ReportScreen(
             analysis: analysis,
+            record: widget.record,
+            drills: widget.drills,
             comparison: comparison,
             writeStatus: writeStatus,
             clipPath: clip?.path,
@@ -440,8 +449,9 @@ class _StepRow extends StatelessWidget {
           style: TextStyle(
             color: textColor,
             fontSize: 15,
-            fontWeight:
-                status == _StepStatus.active ? FontWeight.w600 : FontWeight.w400,
+            fontWeight: status == _StepStatus.active
+                ? FontWeight.w600
+                : FontWeight.w400,
           ),
         ),
       ],

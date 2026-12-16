@@ -21,6 +21,7 @@ class FrameFeatures {
   /// Defaults to 1.0 so analysis-layer tests (which construct [FrameFeatures]
   /// directly, without ML Kit) are unaffected by the confidence gate.
   final double poseConfidence;
+  final List<double>? joints;
 
   const FrameFeatures({
     required this.eyeX,
@@ -31,13 +32,15 @@ class FrameFeatures {
     required this.hipY,
     required this.torso,
     required this.wristY,
+    this.joints,
     this.poseConfidence = 1.0,
   });
 
   /// A frame where the pose failed to detect: every value is NaN so the
   /// downstream median windows and interpolation treat it as a gap.
   const FrameFeatures.missing()
-      : eyeX = double.nan,
+      : joints = null,
+        eyeX = double.nan,
         eyeY = double.nan,
         shoulderX = double.nan,
         shoulderY = double.nan,

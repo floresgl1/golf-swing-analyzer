@@ -37,7 +37,7 @@ ThemeData _buildDarkTheme() {
     onSurface: _onSurface,
     onSurfaceVariant: _secondary,
     surfaceContainerHighest: _surfaceElevated,
-    outline: _divider,
+    outline: _secondary,
     shadow: Colors.black, // justified: shadow color is inherently opaque black
   );
 
@@ -122,7 +122,7 @@ class SwingColors extends ThemeExtension<SwingColors> {
   /// Canonical instance used by the theme.
   static const _instance = SwingColors(
     flagged: Color(0xFFF5A623),
-    notSeen: Color(0xFF6B7280),
+    notSeen: Color(0xFFB9CEC4),
     focus: Color(0xFFDCFF78),
     scrim: Color(0xD90F1518), // 85 % opacity
     onScrim: Color(0xFFF0E6D3),

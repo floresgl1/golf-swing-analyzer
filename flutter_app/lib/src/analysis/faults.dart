@@ -38,13 +38,15 @@ const String faultLossOfPosture = 'loss_of_posture';
 // ---- Windowing helpers (ports of the module-private functions in faults.py) ----
 
 /// Median over the stable setup window ending at the takeaway
-/// (`a[takeaway-10 .. takeaway]`, inclusive).
-double _addrMedian(List<double> a, int takeaway) =>
-    nanMedianSlice(a, takeaway - 10, takeaway + 1);
+/// (`a[takeaway-10 at 30 fps .. takeaway]`, inclusive).
+double _addrMedian(List<double> a, int takeaway, double fps) =>
+    nanMedianSlice(a, takeaway - (fps / 3).round(), takeaway + 1);
 
 /// Median over a small window centered on [center] (`± radius`, inclusive).
-double _windowMedian(List<double> a, int center, {int radius = 3}) =>
-    nanMedianSlice(a, center - radius, center + radius + 1);
+double _windowMedian(List<double> a, int center, double fps,
+        {int radius = 3}) =>
+    nanMedianSlice(a, center - (radius * fps / 30).round(),
+        center + (radius * fps / 30).round() + 1);
 
 /// Spine tilt from vertical in degrees (unsigned), from hip to shoulder.
 double _spineTilt(double shX, double shY, double hipX, double hipY) {
@@ -110,20 +112,17 @@ class LossOfPostureResult {
 /// Flag excessive head movement between address and impact (port of
 /// `detect_head_movement`). The flagged fault is lateral sway; vertical dip is
 /// informational.
-HeadMovementResult detectHeadMovement(
-  List<double> headX,
-  List<double> headY,
-  List<double> torso,
-  SwingPhases phases,
-) {
+HeadMovementResult detectHeadMovement(List<double> headX, List<double> headY,
+    List<double> torso, SwingPhases phases,
+    {double fps = 30}) {
   final ta = phases.takeaway;
   final im = phases.impact;
 
-  final addrX = _addrMedian(headX, ta);
-  final addrY = _addrMedian(headY, ta);
-  final scale = _addrMedian(torso, ta);
-  final impX = _windowMedian(headX, im, radius: 2);
-  final impY = _windowMedian(headY, im, radius: 2);
+  final addrX = _addrMedian(headX, ta, fps);
+  final addrY = _addrMedian(headY, ta, fps);
+  final scale = _addrMedian(torso, ta, fps);
+  final impX = _windowMedian(headX, im, fps, radius: 2);
+  final impY = _windowMedian(headY, im, fps, radius: 2);
 
   final dx = impX - addrX;
   final dy = impY - addrY;
@@ -143,22 +142,19 @@ HeadMovementResult detectHeadMovement(
 /// Flag a reverse pivot: upper body leaning toward the target at the top (port
 /// of `detect_reverse_pivot`). Target direction is inferred from net hip
 /// translation address→finish.
-ReversePivotResult detectReversePivot(
-  List<double> headX,
-  List<double> hipX,
-  List<double> torso,
-  SwingPhases phases,
-) {
+ReversePivotResult detectReversePivot(List<double> headX, List<double> hipX,
+    List<double> torso, SwingPhases phases,
+    {double fps = 30}) {
   final ta = phases.takeaway;
   final top = phases.top;
   final fin = phases.finish;
 
-  final headAddr = _addrMedian(headX, ta);
-  final hipAddr = _addrMedian(hipX, ta);
-  final scale = _addrMedian(torso, ta);
-  final headTop = _windowMedian(headX, top);
-  final hipTop = _windowMedian(hipX, top);
-  final hipFin = _windowMedian(hipX, fin);
+  final headAddr = _addrMedian(headX, ta, fps);
+  final hipAddr = _addrMedian(hipX, ta, fps);
+  final scale = _addrMedian(torso, ta, fps);
+  final headTop = _windowMedian(headX, top, fps);
+  final hipTop = _windowMedian(hipX, top, fps);
+  final hipFin = _windowMedian(hipX, fin, fps);
 
   final targetSign = hipFin >= hipAddr ? 1.0 : -1.0;
   final leanShift = (headTop - hipTop) - (headAddr - hipAddr);
@@ -171,19 +167,17 @@ ReversePivotResult detectReversePivot(
   );
 }
 
-/// Flag early extension: the pelvis rising toward the ball on the downswing
+/// Measure the vertical change in pelvis height on the downswing
 /// (port of `detect_early_extension`).
 EarlyExtensionResult detectEarlyExtension(
-  List<double> hipY,
-  List<double> torso,
-  SwingPhases phases,
-) {
+    List<double> hipY, List<double> torso, SwingPhases phases,
+    {double fps = 30}) {
   final ta = phases.takeaway;
   final im = phases.impact;
 
-  final hipAddr = _addrMedian(hipY, ta);
-  final hipImpact = _windowMedian(hipY, im, radius: 2);
-  final scale = _addrMedian(torso, ta);
+  final hipAddr = _addrMedian(hipY, ta, fps);
+  final hipImpact = _windowMedian(hipY, im, fps, radius: 2);
+  final scale = _addrMedian(torso, ta, fps);
   final hasScale = scale != 0 && scale.isFinite;
   final rise = hasScale ? (hipAddr - hipImpact) / scale : double.nan;
 
@@ -195,24 +189,20 @@ EarlyExtensionResult detectEarlyExtension(
 
 /// Flag loss of posture: the spine's forward bend straightening address→impact
 /// (port of `detect_loss_of_posture`).
-LossOfPostureResult detectLossOfPosture(
-  List<double> shX,
-  List<double> shY,
-  List<double> hipX,
-  List<double> hipY,
-  SwingPhases phases,
-) {
+LossOfPostureResult detectLossOfPosture(List<double> shX, List<double> shY,
+    List<double> hipX, List<double> hipY, SwingPhases phases,
+    {double fps = 30}) {
   final ta = phases.takeaway;
   final im = phases.impact;
 
-  final shAddrX = _addrMedian(shX, ta);
-  final shAddrY = _addrMedian(shY, ta);
-  final hipAddrX = _addrMedian(hipX, ta);
-  final hipAddrY = _addrMedian(hipY, ta);
-  final shImpX = _windowMedian(shX, im);
-  final shImpY = _windowMedian(shY, im);
-  final hipImpX = _windowMedian(hipX, im);
-  final hipImpY = _windowMedian(hipY, im);
+  final shAddrX = _addrMedian(shX, ta, fps);
+  final shAddrY = _addrMedian(shY, ta, fps);
+  final hipAddrX = _addrMedian(hipX, ta, fps);
+  final hipAddrY = _addrMedian(hipY, ta, fps);
+  final shImpX = _windowMedian(shX, im, fps);
+  final shImpY = _windowMedian(shY, im, fps);
+  final hipImpX = _windowMedian(hipX, im, fps);
+  final hipImpY = _windowMedian(hipY, im, fps);
 
   final tiltAddr = _spineTilt(shAddrX, shAddrY, hipAddrX, hipAddrY);
   final tiltImpact = _spineTilt(shImpX, shImpY, hipImpX, hipImpY);

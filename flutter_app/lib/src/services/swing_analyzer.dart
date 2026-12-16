@@ -9,6 +9,8 @@
 library;
 
 import 'dart:async';
+import 'dart:ui' as ui;
+import '../analysis/tracking.dart';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -111,6 +113,8 @@ class SwingAnalyzer {
     SwingKind swingKind = SwingKind.natural,
     String? calibrationFault,
     String? clipName,
+    String view = 'Unknown',
+    String club = 'Club',
     ProgressCallback? onProgress,
   }) async {
     onProgress?.call(AnalysisStage.extractingFrames, 0);
@@ -154,7 +158,8 @@ class SwingAnalyzer {
         frameCount: analysis.frameCount,
         faults: analysis.faults,
         recommendations: analysis.recommendations,
-        session: analysis.session,
+        session: await _attachReview(
+            analysis, features, extracted.framePaths.first, view, club),
         targeting: analysis.targeting,
         keyFrames: keyFrames,
       );
@@ -166,6 +171,31 @@ class SwingAnalyzer {
     }
   }
 
+  Future<SwingSession> _attachReview(SwingAnalysis result,
+      List<FrameFeatures> frames, String file, String view, String club) async {
+    final p = result.phases;
+    final meta = <String, dynamic>{
+      'view': view,
+      'club': club,
+      'events': [p.takeaway, p.top, p.impact, p.finish],
+      'coverage': poseCoverage(frames.sublist(p.takeaway, p.impact + 1))
+    };
+    try {
+      final buffer = await ui.ImmutableBuffer.fromFilePath(file);
+      try {
+        final img = await ui.ImageDescriptor.encoded(buffer);
+        meta['width'] = img.width;
+        meta['height'] = img.height;
+        img.dispose();
+        meta['joints'] = [for (final f in frames) usable(f).joints];
+      } finally {
+        buffer.dispose();
+      }
+    } catch (_) {/* Replay without overlays when dimensions are unavailable. */}
+    return SwingSession.fromJson(
+        {...result.session.toJson(), 'review_v2': meta});
+  }
+
   SwingAnalysis _buildReport(
     List<FrameFeatures> features,
     double fps,
@@ -175,14 +205,15 @@ class SwingAnalyzer {
     String? clipName,
   ) {
     // Assemble parallel arrays, matching the lists built in faults.main().
-    final eyeX = [for (final f in features) f.eyeX];
-    final eyeY = [for (final f in features) f.eyeY];
-    final shX = [for (final f in features) f.shoulderX];
-    final shY = [for (final f in features) f.shoulderY];
-    final hipX = [for (final f in features) f.hipX];
-    final hipY = [for (final f in features) f.hipY];
-    final torso = [for (final f in features) f.torso];
-    final wristY = [for (final f in features) f.wristY];
+    final trusted = features.map(usable).toList();
+    final eyeX = [for (final f in trusted) f.eyeX];
+    final eyeY = [for (final f in trusted) f.eyeY];
+    final shX = [for (final f in trusted) f.shoulderX];
+    final shY = [for (final f in trusted) f.shoulderY];
+    final hipX = [for (final f in trusted) f.hipX];
+    final hipY = [for (final f in trusted) f.hipY];
+    final torso = [for (final f in trusted) f.torso];
+    final wristY = [for (final f in trusted) f.wristY];
 
     // Stance-bounded localization, live as of 2026-08-20. Passing torso and
     // hipX opts into it; without them this is the peak-based localization that
@@ -206,7 +237,8 @@ class SwingAnalyzer {
     // verdicts suppressed would invite the surviving numbers to be read as
     // meaningful — the same failure in a smaller costume. If there was no
     // swing there is nothing for the app to say about it.
-    final reason = implausibleSwing(detected);
+    final reason =
+        implausibleSwing(detected) ?? trackingIssue(features, detected!, fps);
     if (reason != null) {
       // Carry the measurements out with the rejection. The golfer sees the
       // message; the corpus gets a negative it can be scored against.
@@ -225,10 +257,10 @@ class SwingAnalyzer {
     // Non-null past the guard: implausibleSwing returns a reason for null.
     final phases = detected!;
 
-    final head = detectHeadMovement(eyeX, eyeY, torso, phases);
-    final pivot = detectReversePivot(eyeX, hipX, torso, phases);
-    final extension = detectEarlyExtension(hipY, torso, phases);
-    final posture = detectLossOfPosture(shX, shY, hipX, hipY, phases);
+    final head = detectHeadMovement(eyeX, eyeY, torso, phases, fps: fps);
+    final pivot = detectReversePivot(eyeX, hipX, torso, phases, fps: fps);
+    final extension = detectEarlyExtension(hipY, torso, phases, fps: fps);
+    final posture = detectLossOfPosture(shX, shY, hipX, hipY, phases, fps: fps);
 
     final faultVerdicts = <FaultVerdict>[
       FaultVerdict(
@@ -318,8 +350,8 @@ class SwingAnalyzer {
   ) async {
     try {
       final docs = await getApplicationDocumentsDirectory();
-      final dir =
-          await Directory(p.join(docs.path, 'key_frames')).create(recursive: true);
+      final dir = await Directory(p.join(docs.path, 'key_frames'))
+          .create(recursive: true);
 
       // The three frames that tell the story of a swing.
       final entries = <_KeyFrameSpec>[
@@ -343,7 +375,8 @@ class SwingAnalyzer {
           imagePath: dest,
           label: entry.label,
           frameIndex: entry.index,
-          features: entry.index < features.length ? features[entry.index] : null,
+          features:
+              entry.index < features.length ? features[entry.index] : null,
         ));
       }
       return result.isEmpty ? null : result;

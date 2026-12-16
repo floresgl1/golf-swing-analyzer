@@ -30,10 +30,10 @@ import 'faults.dart';
 /// Bump when the measurement *algorithm* changes in a way the parameter values
 /// below cannot express — a different estimator, a changed normalization, a
 /// reordered pipeline. Feeds [valueBasis].
-const int measurementAlgoVersion = 1;
+const int measurementAlgoVersion = 2;
 
 /// App build recorded alongside each swing. Mirrors `version:` in pubspec.yaml.
-const String appVersion = '1.1.0+2';
+const String appVersion = '1.2.0+1';
 
 // ---------------------------------------------------------------------------
 // Window constants — MIRRORED from faults.dart / swing_phases.dart.

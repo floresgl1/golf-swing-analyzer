@@ -1,4 +1,7 @@
 import 'dart:convert';
+import '../analysis/tracking.dart';
+import 'progress.dart';
+import 'widgets/review_player.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
@@ -14,7 +17,14 @@ import 'tempo_display.dart';
 String day(DateTime d) => d.toLocal().toIso8601String().split('T').first;
 
 class SwingsScreen extends StatefulWidget {
-  const SwingsScreen({super.key, required this.home, required this.go});
+  const SwingsScreen(
+      {super.key,
+      required this.drills,
+      required this.record,
+      required this.home,
+      required this.go});
+  final List<Drill> drills;
+  final ValueChanged<String?> record;
   final bool home;
   final ValueChanged<int> go;
   @override
@@ -33,7 +43,35 @@ class _SwingsState extends State<SwingsScreen> {
   final stars = <String>{};
   final selected = <String>{};
   late File prefs;
-  String filter = 'All';
+  String filter = 'All', club = 'Club';
+  bool comparing = false;
+  Future<void> removeVideo(Entry e) async {
+    final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+                title: const Text('Delete this video?'),
+                content: const Text(
+                    'Deletes the local clip. Reports and the original in Photos are kept.'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(c, false),
+                      child: const Text('Keep')),
+                  TextButton(
+                      onPressed: () => Navigator.pop(c, true),
+                      child: const Text('Delete'))
+                ]));
+    if (ok != true || !mounted) return;
+    try {
+      await File(e.clip!.path).delete();
+      await load();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not delete video.')));
+      }
+    }
+  }
+
   bool failed = false;
   bool partial = false;
   @override
@@ -103,17 +141,28 @@ class _SwingsState extends State<SwingsScreen> {
         MaterialPageRoute<void>(
             builder: (_) => video || e.report == null
                 ? Replay(e.clip!)
-                : SwingDetailScreen(session: e.report!)));
+                : SwingDetailScreen(
+                    session: e.report!,
+                    path: e.clip?.path,
+                    drills: widget.drills,
+                    record: widget.record)));
   }
 
   @override
   Widget build(BuildContext context) {
     final home = widget.home, all = entries ?? <Entry>[];
     final reports = all.where((e) => e.report != null);
+    final history = reports.map((e) => e.report!).toList();
+    final focus = reports
+        .where((e) => e.report!.eligible)
+        .take(5)
+        .where((e) => e.report!.focusId != null)
+        .firstOrNull;
     final count = reports.map((e) => day(e.time)).toSet().length;
     final shown = home
         ? all.take(3).toList()
         : all
+            .where((e) => club == 'Club' || e.report?.club == club)
             .where((e) => switch (filter) {
                   'Favorites' => stars.contains(e.id),
                   'Videos' => e.clip != null,
@@ -135,10 +184,13 @@ class _SwingsState extends State<SwingsScreen> {
                 tooltip: 'Settings',
                 icon: const Icon(Icons.tune),
                 onPressed: () => widget.go(4)),
-          if (!home && selected.isNotEmpty)
+          if (!home)
             TextButton(
-                onPressed: () => setState(selected.clear),
-                child: const Text('Clear'))
+                onPressed: () => setState(() {
+                      comparing = !comparing;
+                      selected.clear();
+                    }),
+                child: Text(comparing ? 'Done' : 'Compare'))
         ]),
         bottomNavigationBar: pair.isEmpty
             ? null
@@ -150,7 +202,8 @@ class _SwingsState extends State<SwingsScreen> {
                         : () => Navigator.push(
                             context,
                             MaterialPageRoute<void>(
-                                builder: (_) => Compare(pair))),
+                                builder: (_) =>
+                                    Compare(pair.reversed.toList()))),
                     child: Text(pair.length == 1
                         ? 'Select another report'
                         : 'Compare two swings'))),
@@ -209,11 +262,19 @@ class _SwingsState extends State<SwingsScreen> {
                       Card(
                           child: ListTile(
                               leading: const Icon(Icons.flag_outlined),
-                              title: const Text('Pick one drill'),
-                              subtitle: const Text(
-                                  'Try it, then film another swing.'),
+                              title: Text(focus == null
+                                  ? 'Pick one drill'
+                                  : 'Review ${faultLabels[focus.report!.focusId]!.toLowerCase()}'),
+                              subtitle: Text(focus == null
+                                  ? 'Try it, then film another swing.'
+                                  : 'A recent swing has a drill to try.'),
                               trailing: const Icon(Icons.chevron_right),
-                              onTap: () => widget.go(3))),
+                              onTap: () =>
+                                  focus == null ? widget.go(3) : open(focus))),
+                      ProgressCard(
+                          history,
+                          (r) =>
+                              open(reports.firstWhere((e) => e.report == r))),
                       Row(children: [
                         const Expanded(child: Text('Recently saved')),
                         TextButton(
@@ -233,10 +294,19 @@ class _SwingsState extends State<SwingsScreen> {
                               selected: filter == name,
                               onSelected: (_) => setState(() => filter = name))
                       ]),
-                      const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 12),
-                          child: Text(
-                              'Select two reports to compare. Tap a thumbnail to replay.'))
+                      DropdownButton<String>(
+                          value: club,
+                          items: [
+                            for (final name in clubs)
+                              DropdownMenuItem(
+                                  value: name,
+                                  child:
+                                      Text(name == 'Club' ? 'All clubs' : name))
+                          ],
+                          onChanged: (v) => setState(() => club = v!)),
+                      Text(comparing
+                          ? 'Select two reports to compare.'
+                          : 'Tap a thumbnail to replay or a time to open a report.')
                     ],
                     if (shown.isEmpty)
                       Padding(
@@ -265,6 +335,7 @@ class _SwingsState extends State<SwingsScreen> {
                                       onTap: () => open(e, video: true),
                                       child: Thumb(
                                           key: ValueKey(e.clip!.path),
+                                          report: e.report,
                                           clip: e.clip!)),
                               title: Text(
                                   TimeOfDay.fromDateTime(e.time.toLocal())
@@ -286,7 +357,7 @@ class _SwingsState extends State<SwingsScreen> {
                               onTap: () => open(e, video: filter == 'Videos')),
                           if (!home)
                             Row(children: [
-                              if (e.report != null)
+                              if (comparing && e.report != null)
                                 TextButton.icon(
                                     onPressed: selected.length == 2 &&
                                             !selected.contains(e.id)
@@ -301,6 +372,11 @@ class _SwingsState extends State<SwingsScreen> {
                                         : Icons.check_box_outline_blank),
                                     label: const Text('Compare')),
                               const Spacer(),
+                              if (e.clip != null && !comparing)
+                                IconButton(
+                                    tooltip: 'Delete video',
+                                    onPressed: () => removeVideo(e),
+                                    icon: const Icon(Icons.delete_outline)),
                               if (e.clip != null)
                                 Builder(
                                     builder: (ctx) => IconButton(
@@ -336,7 +412,8 @@ class _SwingsState extends State<SwingsScreen> {
 }
 
 class Thumb extends StatefulWidget {
-  const Thumb({super.key, required this.clip});
+  const Thumb({super.key, required this.clip, this.report});
+  final SwingSession? report;
   final StoredClip clip;
   @override
   State<Thumb> createState() => _ThumbState();
@@ -356,6 +433,10 @@ class _ThumbState extends State<Thumb> {
         temp =
             File('${dir.path}/rr-${DateTime.now().microsecondsSinceEpoch}.jpg');
         await FFmpegKit.executeWithArguments([
+          if (widget.report?.checked == true) ...[
+            '-ss',
+            '${eventMs(widget.report!, 1) / 1000}'
+          ],
           '-i',
           widget.clip.path,
           '-frames:v',
@@ -376,7 +457,7 @@ class _ThumbState extends State<Thumb> {
 
   @override
   Widget build(BuildContext context) => Container(
-      width: 54,
+      width: 78,
       height: 54,
       decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -449,16 +530,26 @@ class Compare extends StatelessWidget {
     return Scaffold(
         appBar: AppBar(title: const Text('Compare swings')),
         body: ListView(padding: const EdgeInsets.all(16), children: [
+          if (pair.every((e) => e.clip != null))
+            ReviewPlayer([
+              for (final e in pair) (path: e.clip!.path, report: e.report!)
+            ]),
+          if (!comparable(pair.first.report!, pair.last.report!))
+            const Text(
+                'Unmatched setup or older analysis. Review the footage before drawing conclusions.'),
+          row('Setup', (r) => r.checked ? r.setup : 'Earlier report'),
           row(
               'Recorded',
               (r) =>
                   '${day(r.timestamp)}\n${TimeOfDay.fromDateTime(r.timestamp.toLocal()).format(context)}'),
           row('Tempo', (r) => tempoLabel(r.tempoRatio)),
           for (final id in faultIds)
-            row(faultLabels[id] ?? id, (r) {
-              final v = r.faults[id]?.value;
-              return v == null ? '—' : formatFaultValue(id, v);
-            }),
+            ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: row(faultLabels[id] ?? id, (r) => reading(r, id)),
+                children: [Text(explanations[id]!)]),
+          const Text(
+              'Percentages use torso length at setup. Angles are in degrees.'),
           const Divider(),
           const Text(
               'These are estimates. Compare swings filmed from the same angle with the same club. Different versions can measure differently.'),
@@ -502,7 +593,7 @@ class PracticeScreen extends StatelessWidget {
 
 String focusHint(String id) => switch (id) {
       'head_sway' => 'How far your head shifts sideways.',
-      'early_extension' => 'Whether your hips move toward the ball.',
-      'reverse_pivot' => 'Which way your torso leans at the top.',
+      'early_extension' => 'How much higher your hips are at impact.',
+      'reverse_pivot' => 'Head shift relative to your hips at the top.',
       _ => 'How much your spine angle changes.'
     };
