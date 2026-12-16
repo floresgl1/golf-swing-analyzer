@@ -84,7 +84,8 @@ const lessons = <String, Lesson>{
 
 class DrillDemo extends StatefulWidget {
   final Drill drill;
-  const DrillDemo(this.drill, {super.key});
+  final bool left;
+  const DrillDemo(this.drill, {super.key, this.left = false});
   @override
   State<DrillDemo> createState() => _DemoState();
 }
@@ -107,22 +108,44 @@ class _DemoState extends State<DrillDemo> with SingleTickerProviderStateMixin {
     super.dispose();
   }
 
+  void restart() {
+    anim.reset();
+    play();
+  }
+
   void play() {
-    if (anim.isCompleted) anim.reset();
-    anim.forward();
+    anim.repeat();
   }
 
   @override
   Widget build(BuildContext context) => Column(children: [
-        ClipRRect(
-            borderRadius: BorderRadius.circular(20),
-            child: AspectRatio(
-                aspectRatio: 1.85,
-                child: AnimatedBuilder(
-                    animation: anim,
-                    builder: (_, child) => CustomPaint(
-                        painter: DrillGuide(widget.drill,
-                            phase: anim.value, miss: miss))))),
+        AnimatedBuilder(
+            animation: anim,
+            builder: (_, child) => Row(children: [
+                  for (final wrong in [false, if (miss) true])
+                    Expanded(
+                        child: Padding(
+                            padding:
+                                EdgeInsets.symmetric(horizontal: miss ? 2 : 0),
+                            child: Column(children: [
+                              if (miss)
+                                Text(wrong ? 'Common miss' : 'Target',
+                                    style: TextStyle(
+                                        color: wrong
+                                            ? Colors.orangeAccent
+                                            : const Color(0xffdfff72),
+                                        fontWeight: FontWeight.bold)),
+                              ClipRRect(
+                                  borderRadius: BorderRadius.circular(18),
+                                  child: AspectRatio(
+                                      aspectRatio: miss ? 0.82 : 1.48,
+                                      child: CustomPaint(
+                                          painter: DrillGuide(widget.drill,
+                                              phase: anim.value,
+                                              miss: wrong,
+                                              left: widget.left))))
+                            ])))
+                ])),
         Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
           IconButton.filled(
               tooltip: anim.isAnimating ? 'Pause' : 'Play',
@@ -138,7 +161,7 @@ class _DemoState extends State<DrillDemo> with SingleTickerProviderStateMixin {
               icon: Icon(anim.isAnimating ? Icons.pause : Icons.play_arrow)),
           IconButton(
               tooltip: 'Replay',
-              onPressed: () => anim.forward(from: 0),
+              onPressed: () => restart(),
               icon: const Icon(Icons.replay)),
           TextButton(
               onPressed: () {
@@ -150,24 +173,41 @@ class _DemoState extends State<DrillDemo> with SingleTickerProviderStateMixin {
               },
               child: Text(slow ? '0.5×' : '1×')),
           ChoiceChip(
-              label: const Text('Common miss'),
+              label: Text(miss ? 'Single view' : 'Common miss'),
               selected: miss,
+              showCheckmark: false,
               onSelected: (v) {
                 setState(() => miss = v);
-                anim.forward(from: 0);
+                if (anim.isAnimating) {
+                  restart();
+                } else {
+                  anim.value = widget.drill.id == 'feet_together_swings' ||
+                          widget.drill.id == 'belt_line_stays_covered'
+                      ? 0.35
+                      : 0.5;
+                }
               })
         ]),
         Text(
-            miss
-                ? lessons[widget.drill.id]?.miss ?? ''
-                : switch (widget.drill.fault) {
-                    'early_extension' =>
-                      'Watch how the hips turn through impact.',
-                    'loss_of_posture' =>
-                      'Watch the shoulder height through the turn.',
-                    'reverse_pivot' => 'Watch the head relative to the hips.',
-                    _ => 'Watch the head as the shoulders turn.'
-                  },
+            widget.drill.id == 'load_into_trail_heel'
+                ? (miss
+                    ? 'The torso tips away from the trail foot.'
+                    : 'Feel pressure under the highlighted heel.')
+                : widget.drill.id == 'feet_together_swings'
+                    ? (miss
+                        ? 'The body drifts beyond the feet.'
+                        : 'Hold a balanced finish over both feet.')
+                    : miss
+                        ? lessons[widget.drill.id]?.miss ?? ''
+                        : switch (widget.drill.fault) {
+                            'early_extension' =>
+                              'Watch how the hips turn through impact.',
+                            'loss_of_posture' =>
+                              'Watch the shoulder height through the turn.',
+                            'reverse_pivot' =>
+                              'Watch the head relative to the hips.',
+                            _ => 'Watch the head as the shoulders turn.'
+                          },
             style: TextStyle(
                 color: miss ? Colors.orangeAccent : const Color(0xffdfff72)))
       ]);
@@ -177,11 +217,16 @@ class _DemoState extends State<DrillDemo> with SingleTickerProviderStateMixin {
 class DrillGuide extends CustomPainter {
   final Drill d;
   final double phase;
-  final bool miss;
-  DrillGuide(this.d, {this.phase = .4, this.miss = false});
+  final bool miss, left;
+  DrillGuide(this.d, {this.phase = .4, this.miss = false, this.left = false});
   @override
   void paint(Canvas c, Size s) {
-    final scale = math.min(s.width / 320, s.height / 170);
+    final scale = math.min(
+        s.width /
+            (d.id == "feet_together_swings" || d.id == "belt_line_stays_covered"
+                ? 234
+                : 152),
+        s.height / 180);
     c.drawRect(
         Offset.zero & s,
         Paint()
@@ -192,8 +237,8 @@ class DrillGuide extends CustomPainter {
               .createShader(Offset.zero & s));
     c.save();
     c.translate(s.width / 2, s.height / 2);
-    c.scale(scale);
-    c.translate(-160, -85);
+    c.scale(left ? -scale : scale, scale);
+    c.translate(d.id == 'chair_glute_touch' ? -148 : -160, -85);
     const mint = Color(0xffa2ded0),
         ink = Color(0xff0b2024),
         pants = Color(0xff658f98),
@@ -237,10 +282,27 @@ class DrillGuide extends CustomPainter {
     final feet = id == 'feet_together_swings';
     final stick = id == 'stick_across_hips';
     final crouch = id == 'squat_and_rotate';
-    final t = (1 - math.cos(phase * 2 * math.pi)) / 2;
+    final swing = feet || id == 'belt_line_stays_covered';
+    double ease(double x) => (1 - math.cos(math.pi * x.clamp(0, 1))) / 2;
+    // A short backswing, quicker transition, balanced finish and reset.
+    final travel = phase < .35
+        ? -ease(phase / .35)
+        : phase < .68
+            ? -1 + 2 * ease((phase - .35) / .33)
+            : 1 - ease((phase - .88) / .12);
+    final t = swing
+        ? travel.abs()
+        : phase < .4
+            ? ease(phase / .4)
+            : 1 - ease((phase - .56) / .44);
+    final turn = swing ? -travel : t;
+    final heel = id == 'load_into_trail_heel';
     final error = miss ? t : 0.0;
-    final half = feet ? 7.0 : 25.0;
-    final hip = Offset(side ? 138 + error * 17 : 160 - error * (feet ? 32 : 20),
+    final half = feet ? 5.0 : 25.0;
+    final hip = Offset(
+        side
+            ? 138 + error * 17
+            : 160 - error * (feet ? 32 : 20) - (heel ? 5 : 0) * t,
         89 - error * (side ? 10 : 0) + (crouch ? 6 * t : 0));
     final tilt = side
         ? 0.55 - error * .44
@@ -250,11 +312,18 @@ class DrillGuide extends CustomPainter {
     final shoulder = hip + Offset(math.sin(tilt), -math.cos(tilt)) * 44;
     final head = shoulder + Offset(side ? 12 : 0, -19);
     if (id == 'butt_on_wall_posture' || id == 'chair_glute_touch') {
-      box(105, id == 'chair_glute_touch' ? 76 : 12, 20,
-          id == 'chair_glute_touch' ? 70 : 134, const Color(0xff426866));
+      if (id != 'chair_glute_touch') {
+        box(105, 12, 20, 134, const Color(0xff426866));
+      }
       line(Offset(125, id == 'chair_glute_touch' ? 76 : 12),
           const Offset(125, 145), 2, mint);
-      if (id == 'chair_glute_touch') box(78, 109, 46, 7, mint);
+      if (id == 'chair_glute_touch') {
+        box(110, 72, 15, 42, ink);
+        box(83, 106, 42, 9, mint);
+        line(const Offset(89, 115), const Offset(85, 150), 5, ink);
+        line(const Offset(119, 115), const Offset(123, 150), 5, ink);
+        line(const Offset(123, 75), const Offset(123, 104), 4, accent);
+      }
     }
     if (id == 'head_against_wall') {
       line(const Offset(141, 8), const Offset(141, 53), 3, mint);
@@ -262,7 +331,15 @@ class DrillGuide extends CustomPainter {
     if (id == 'alignment_stick_hip_bump') {
       line(const Offset(136, 53), const Offset(136, 145), 2, accent);
     }
-    if (id == 'load_into_trail_heel') box(124, 149, 26, 4, accent);
+    if (heel) {
+      box(119, 149, 28, 5, white);
+      final x = miss ? 185.0 : 135.0;
+      final y = 117 + 12 * t;
+      line(Offset(x, 111), Offset(x, y), 3, accent);
+      for (final k in [-1.0, 1.0]) {
+        line(Offset(x, y), Offset(x + k * 4, y - 4), 2, accent);
+      }
+    }
     if (id == 'cross_arm_tilt_mirror' || id == 'trail_shoulder_down') {
       line(const Offset(160, 9), const Offset(160, 128), 1, mint);
     }
@@ -281,8 +358,8 @@ class DrillGuide extends CustomPainter {
       line(foot, foot + Offset(side ? 12 : sign * 10, 1), 7, white);
     }
     final span = (side ? 5 + 11 * t : 16 - 9 * t);
-    final a = shoulder - Offset(span, t * 7),
-        b = shoulder + Offset(span, t * 7);
+    final a = shoulder - Offset(span, turn * 7),
+        b = shoulder + Offset(span, turn * 7);
     final shirt = Path()
       ..moveTo(a.dx - 4, a.dy)
       ..lineTo(b.dx + 4, b.dy)
@@ -294,6 +371,7 @@ class DrillGuide extends CustomPainter {
     line(hip + Offset(-7 + 12 * t, 0), shoulder + Offset(-7 + 12 * t, 0), 3,
         const Color(0xff75bdac));
     line(a, b, 14, mint);
+    line(hip - const Offset(7, 1), hip + const Offset(7, 1), 11, pants);
     line(hip - const Offset(10, 0), hip + const Offset(10, 0), 5, ink);
     dot(hip + Offset((side ? 3 : 0) + 8 * t, 0), 2.4, white);
     line(shoulder, head, 9, skin);
@@ -306,17 +384,24 @@ class DrillGuide extends CustomPainter {
         !feet &&
         id != 'belt_line_stays_covered' &&
         id != 'maintain_spine_angle_mirror';
-    final grip = stick
-        ? hip
-        : shoulder + Offset(side ? 17 + 22 * t : -43 * t, 42 - t * 48);
+    final grip = swing
+        ? shoulder + Offset((side ? 14 : 0) + travel * 36, 43 - 45 * t)
+        : stick
+            ? hip
+            : shoulder + Offset(side ? 17 + 22 * t : -43 * t, 42 - t * 48);
     for (final sign in [-1.0, 1.0]) {
       final start = sign < 0 ? a : b;
       final hand = folded
           ? shoulder + Offset(-sign * span * .66, 6)
           : grip + Offset(sign * (stick ? 17 : 2), 0);
+      final delta = hand - start;
+      final bend =
+          math.sqrt(math.max(0.0, 23 * 23 - delta.distanceSquared / 4));
       final elbow = folded
           ? start + Offset(sign * 4, 20)
-          : (start + hand) / 2 + Offset(sign * 5, 5);
+          : (start + hand) / 2 +
+              Offset(-delta.dy, delta.dx) *
+                  (sign * bend / math.max(1, delta.distance));
       line(start, elbow, 8, skin);
       line(start, Offset.lerp(start, elbow, .46)!, 10, mint);
       line(elbow, hand, 7, skin);
@@ -326,25 +411,36 @@ class DrillGuide extends CustomPainter {
           4, accent);
     }
     if (feet || id == 'belt_line_stays_covered') {
-      final angle = (side ? 0.35 : -.16) + (side ? 1 : -1) * t * 1.48;
-      final end = grip + Offset(math.sin(angle), math.cos(angle)) * 52;
+      final angle = (side ? 0.32 : 0) + travel * 1.85;
+      final end =
+          grip + Offset(math.sin(angle), math.cos(angle)) * (side ? 51 : 60);
       line(grip, end, 2, white);
-      line(end, end + const Offset(7, 0), 5, ink);
+      line(end, end + Offset(9 * math.cos(angle), -9 * math.sin(angle)), 6,
+          white);
     }
     if (id == 'maintain_spine_angle_mirror') {
       line(const Offset(121, 117), const Offset(184, 14), 2, accent);
     }
-    ring(
-        hips
-            ? hip
-            : side
-                ? shoulder
-                : head,
-        17);
+    if (heel) {
+      ring(const Offset(132, 145), 15);
+    } else if (feet) {
+      ring(const Offset(160, 143), 21);
+    } else {
+      ring(
+          hips
+              ? hip
+              : side
+                  ? shoulder
+                  : head,
+          17);
+    }
     c.restore();
   }
 
   @override
   bool shouldRepaint(DrillGuide old) =>
-      old.phase != phase || old.miss != miss || old.d.id != d.id;
+      old.left != left ||
+      old.phase != phase ||
+      old.miss != miss ||
+      old.d.id != d.id;
 }

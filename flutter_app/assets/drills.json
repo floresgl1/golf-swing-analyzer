@@ -41,9 +41,9 @@
       "id": "load_into_trail_heel",
       "name": "Load Into the Trail Heel",
       "fault": "reverse_pivot",
-      "description": "Place a golf ball or small towel under the outside of your trail foot. As you swing to the top, feel pressure move into your trail heel and glute. This trains a proper weight shift into the trail side so your upper body stops leaning toward the target at the top.",
+      "description": "Place a flat towel under your trail heel on a nonslip surface. As you swing to the top, feel pressure move into your trail heel and glute. This trains a proper weight shift into the trail side so your upper body stops leaning toward the target at the top.",
       "difficulty": "intermediate",
-      "equipment": "Golf ball or towel",
+      "equipment": "Flat towel",
       "media": ""
     },
     {
@@ -57,7 +57,7 @@
     },
     {
       "id": "chair_glute_touch",
-      "name": "Chair Behind the Butt",
+      "name": "Chair Contact Drill",
       "fault": "early_extension",
       "description": "Set up with a chair or the arm of a couch just touching your backside. Make slow swings and keep your trail glute (then your lead glute) in contact with the chair through impact. If you thrust toward the ball you will lose contact. This trains you to keep your hips back and rotate.",
       "difficulty": "beginner",

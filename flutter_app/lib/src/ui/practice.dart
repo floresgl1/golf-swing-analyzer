@@ -1,3 +1,5 @@
+import 'practice_along.dart';
+import 'package:camera/camera.dart';
 import 'drill_demo.dart';
 import 'review_insights.dart' show measure;
 import 'tempo_display.dart';
@@ -71,7 +73,14 @@ class DrillLog {
 }
 
 class PracticeScreen extends StatefulWidget {
-  const PracticeScreen({super.key, required this.drills, required this.record});
+  final List<CameraDescription> cameras;
+  final bool left;
+  const PracticeScreen(
+      {super.key,
+      this.cameras = const [],
+      this.left = false,
+      required this.drills,
+      required this.record});
   final List<Drill> drills;
   final ValueChanged<String?> record;
   @override
@@ -267,7 +276,14 @@ class _PracticeState extends State<PracticeScreen> with WidgetsBindingObserver {
     final film = await Navigator.push<bool>(
         context,
         MaterialPageRoute(
-            builder: (_) => _Guided(d, finish: () async {
+            builder: (_) => _Guided(d,
+                    left: widget.left,
+                    camera: Platform.isIOS && d.id == 'feet_together_swings'
+                        ? widget.cameras
+                            .where((c) =>
+                                c.lensDirection == CameraLensDirection.front)
+                            .firstOrNull
+                        : null, finish: () async {
                   final now = DateTime.now();
                   return save(id: d.id, complete: true, change: {
                     'sessions': [
@@ -525,7 +541,8 @@ class _PracticeState extends State<PracticeScreen> with WidgetsBindingObserver {
                                     borderRadius: BorderRadius.circular(12),
                                     child: CustomPaint(
                                         size: const Size(88, 84),
-                                        painter: DrillGuide(d))),
+                                        painter:
+                                            DrillGuide(d, left: widget.left))),
                                 const SizedBox(width: 12),
                                 Expanded(
                                     child: Column(
@@ -586,13 +603,31 @@ class _PracticeState extends State<PracticeScreen> with WidgetsBindingObserver {
 class _Guided extends StatefulWidget {
   final Drill drill;
   final Future<bool> Function() finish;
-  const _Guided(this.drill, {required this.finish});
+  final bool left;
+  final CameraDescription? camera;
+  const _Guided(this.drill,
+      {required this.left, required this.camera, required this.finish});
   @override
   State<_Guided> createState() => _GuidedState();
 }
 
 class _GuidedState extends State<_Guided> {
   int count = 0;
+  int demoKey = 0;
+  Future<void> along({bool camera = false}) async {
+    setState(() => demoKey++);
+    final total = await Navigator.push<int>(
+        context,
+        MaterialPageRoute(
+            builder: (_) => PracticeAlong(
+                drill: widget.drill,
+                left: widget.left,
+                start: count,
+                goal: _reps(widget.drill),
+                camera: camera ? widget.camera : null)));
+    if (mounted && total != null) setState(() => count = total);
+  }
+
   bool busy = false, finished = false;
   @override
   Widget build(BuildContext context) {
@@ -609,11 +644,23 @@ class _GuidedState extends State<_Guided> {
           Text(d.name, style: Theme.of(context).textTheme.headlineSmall),
           Text('${_meta(d)} · ${_gear(d)}'),
           const SizedBox(height: 14),
-          DrillDemo(d),
+          DrillDemo(d, key: ValueKey(demoKey), left: widget.left),
+          if (!finished && count < n) ...[
+            const SizedBox(height: 12),
+            FilledButton.icon(
+                onPressed: busy ? null : () => along(),
+                icon: const Icon(Icons.record_voice_over),
+                label: const Text('Practice Along')),
+            if (widget.camera != null)
+              OutlinedButton.icon(
+                  onPressed: busy ? null : () => along(camera: true),
+                  icon: const Icon(Icons.camera_front),
+                  label: const Text('Camera count · Beta')),
+          ],
           const SizedBox(height: 8),
-          const Text('Right-handed demo · mirror for left-handed play',
-              style: TextStyle(fontSize: 12)),
-          const Divider(height: 28),
+          Text(widget.left ? 'Left-handed demo' : 'Right-handed demo',
+              style: const TextStyle(fontSize: 12)),
+          const SizedBox(height: 16),
           for (final (i, step) in steps.indexed)
             Padding(
                 padding: const EdgeInsets.only(bottom: 14),
@@ -646,22 +693,22 @@ class _GuidedState extends State<_Guided> {
                       count == n || busy ? null : () => setState(() => count++),
                   icon: const Icon(Icons.add_circle_outline))
             ]),
-            FilledButton(
-                onPressed: busy
-                    ? null
-                    : () async {
-                        setState(() => busy = true);
-                        final ok = await widget.finish();
-                        if (mounted) {
-                          setState(() {
-                            busy = false;
-                            finished = ok;
-                            if (ok) count = n;
-                          });
-                        }
-                      },
-                child: Text(
-                    count == n ? 'Finish drill' : 'Mark all $n reps complete'))
+            if (count == n)
+              FilledButton(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          setState(() => busy = true);
+                          final ok = await widget.finish();
+                          if (mounted) {
+                            setState(() {
+                              busy = false;
+                              finished = ok;
+                              if (ok) count = n;
+                            });
+                          }
+                        },
+                  child: const Text('Finish drill'))
           ] else ...[
             Text('Drill complete',
                 style: Theme.of(context).textTheme.titleLarge),

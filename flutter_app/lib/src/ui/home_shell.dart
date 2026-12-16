@@ -1,3 +1,4 @@
+import '../analysis/handedness.dart';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 
@@ -112,6 +113,8 @@ class _HomeShellState extends State<HomeShell> {
             home: false,
             go: _go),
         PracticeScreen(
+            cameras: widget.cameras,
+            left: _participant.handedness == Handedness.left,
             drills: widget.drills,
             record: (id) {
               _go(1);
