@@ -1,3 +1,4 @@
+import 'best_swing.dart';
 import '../services/retry_notes.dart';
 import 'tags.dart';
 import 'batch_screen.dart';
@@ -49,6 +50,28 @@ class _SwingsState extends State<SwingsScreen> {
   final stars = <String>{};
   final selected = <String>{};
   late File prefs;
+  late BestSwing benchmark;
+  String? bestKey;
+  Entry? get bestEntry => entries
+      ?.where((e) =>
+          e.clip != null &&
+          benchmarkReady(e.report) &&
+          BestSwing.key(e.report!) == bestKey)
+      .firstOrNull;
+  Future<void> chooseBest(Entry e) async {
+    final key = BestSwing.key(e.report!);
+    final next = bestKey == key ? null : key;
+    try {
+      await benchmark.set(next);
+      if (mounted) setState(() => bestKey = next);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not save best swing.')));
+      }
+    }
+  }
+
   String filter = 'All', club = 'Club';
   bool comparing = false;
   Future<void> removeVideo(Entry e) async {
@@ -90,6 +113,8 @@ class _SwingsState extends State<SwingsScreen> {
   Future<void> load() async {
     try {
       final dir = await getApplicationDocumentsDirectory();
+      benchmark = BestSwing(dir);
+      bestKey = await benchmark.read();
       notes = await (await RetryNotes.local()).read();
       prefs = File('${dir.path}/favorites.json');
       try {
@@ -210,6 +235,7 @@ class _SwingsState extends State<SwingsScreen> {
   }
 
   void open(Entry e, {bool video = false}) {
+    final best = bestEntry;
     Navigator.push(
         context,
         MaterialPageRoute<void>(
@@ -217,6 +243,9 @@ class _SwingsState extends State<SwingsScreen> {
                 ? Replay(e.clip!)
                 : SwingDetailScreen(
                     session: e.report!,
+                    reference: best == null
+                        ? null
+                        : (report: best.report!, path: best.clip!.path),
                     onSaved: (r) {
                       if (mounted) {
                         setState(() => entries = [
@@ -451,7 +480,7 @@ class _SwingsState extends State<SwingsScreen> {
                           onChanged: (v) => setState(() => club = v!)),
                       Text(comparing
                           ? 'Select two reports to compare.'
-                          : 'Tap a thumbnail to replay or a time to open a report.')
+                          : 'Tap a thumbnail to replay or a time to open a report. Set a best swing to overlay compatible reports automatically.')
                     ],
                     if (shown.isEmpty)
                       Padding(
@@ -499,6 +528,24 @@ class _SwingsState extends State<SwingsScreen> {
                                       color: scheme.primary),
                                   onPressed: () => toggle(e.id)),
                               onTap: () => open(e, video: filter == 'Videos')),
+                          if (!home &&
+                              !comparing &&
+                              e.clip != null &&
+                              benchmarkReady(e.report))
+                            Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton.icon(
+                                    onPressed: () => chooseBest(e),
+                                    icon: Icon(
+                                        bestKey == BestSwing.key(e.report!)
+                                            ? Icons.emoji_events
+                                            : Icons.emoji_events_outlined),
+                                    label:
+                                        Text(bestKey == BestSwing.key(e.report!)
+                                            ? 'Best swing · Clear'
+                                            : bestKey == null
+                                                ? 'Set as best swing'
+                                                : 'Make best swing'))),
                           if (!home)
                             Row(children: [
                               if (comparing && e.report != null)

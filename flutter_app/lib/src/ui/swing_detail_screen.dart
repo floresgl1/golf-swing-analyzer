@@ -1,3 +1,4 @@
+import 'best_swing.dart';
 import 'tags.dart';
 import 'package:flutter/material.dart';
 import '../analysis/drill_recommender.dart';
@@ -40,6 +41,8 @@ class SwingDetailScreen extends StatefulWidget {
       required this.drills,
       required this.record,
       this.path,
+      this.reference,
+      this.fresh = false,
       this.reanalyze,
       this.onSaved,
       this.readOnly = false,
@@ -52,6 +55,8 @@ class SwingDetailScreen extends StatefulWidget {
   final List<Drill> drills;
   final ValueChanged<String?> record;
   final String? path;
+  final ReplaySource? reference;
+  final bool fresh;
   final VoidCallback? reanalyze;
   final ValueChanged<SwingSession>? onSaved;
   final bool readOnly;
@@ -63,6 +68,24 @@ class SwingDetailScreen extends StatefulWidget {
 }
 
 class _Detail extends State<SwingDetailScreen> {
+  ReplaySource? best;
+  bool overlay = true;
+  @override
+  void initState() {
+    super.initState();
+    best = widget.reference;
+    if (widget.fresh && widget.path != null && benchmarkReady(current)) {
+      BestSwing.forNew(current).then((v) {
+        if (mounted && v != null) {
+          setState(() {
+            best = v;
+            player = GlobalKey<ReviewPlayerState>();
+          });
+        }
+      });
+    }
+  }
+
   var player = GlobalKey<ReviewPlayerState>();
   late SwingSession current = widget.session;
   Future<void> save(SwingSession r) async {
@@ -87,6 +110,8 @@ class _Detail extends State<SwingDetailScreen> {
   Widget build(BuildContext context) {
     final r = current, theme = Theme.of(context), c = theme.colorScheme;
     final focus = r.focusId;
+    final paired =
+        best != null && widget.path != null && canPair(best!.report, r);
     final drill =
         focus == null ? null : drillsForFault(focus, widget.drills).firstOrNull;
     final coverage = r.review?['coverage'] as num?;
@@ -134,7 +159,21 @@ class _Detail extends State<SwingDetailScreen> {
                             },
                             child: const Text('View original report'))
                     ]),
-                  if (widget.path != null)
+                  if (paired)
+                    SwitchListTile(
+                        title: const Text('Compare with best swing'),
+                        subtitle: Text(overlay
+                            ? 'Switch off to edit this swing. Check club and angle.'
+                            : 'Show the saved reference in Ghost Mode.'),
+                        value: overlay,
+                        onChanged: (v) => setState(() {
+                              overlay = v;
+                              player = GlobalKey<ReviewPlayerState>();
+                            })),
+                  if (paired && overlay)
+                    ReviewPlayer([best!, (path: widget.path!, report: r)],
+                        key: player, best: true, initialGhost: true)
+                  else if (widget.path != null)
                     ReviewPlayer([(path: widget.path!, report: r)],
                         key: player,
                         onEdit: widget.readOnly ||
