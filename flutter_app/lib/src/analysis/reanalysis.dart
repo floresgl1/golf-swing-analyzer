@@ -17,7 +17,8 @@ SwingSession asRevision(SwingSession result,
     {required String id,
     required DateTime recorded,
     required int startMs,
-    required int durationMs}) {
+    required int durationMs,
+    bool automatic = false}) {
   if (result.reviewMetadata == null ||
       result.clipName == null ||
       startMs < 0 ||
@@ -31,6 +32,7 @@ SwingSession asRevision(SwingSession result,
     'review_v2': {
       ...result.reviewMetadata!,
       'source_id': id,
+      if (automatic) 'auto_window': true,
       'recorded_us': recorded.microsecondsSinceEpoch,
       'source_start_ms': startMs,
       'source_duration_ms': durationMs,
