@@ -188,6 +188,8 @@ class FaultResult {
 /// * [frames] — the arrays the measurements were computed from, so the swing
 ///   can be re-measured at a different threshold or window basis.
 class SwingSession {
+  Map<String, dynamic>? get reviewMetadata =>
+      _source['review_v2'] as Map<String, dynamic>?;
   final DateTime timestamp;
   final Map<String, FaultResult> faults;
   final double? tempoRatio;
@@ -401,8 +403,9 @@ SwingSession buildSession({
     fps: fps == null ? null : finiteOrNull(fps),
     frameCount: frameCount,
     handedness: handedness,
-    poseCoverageFraction:
-        poseCoverageFraction == null ? null : finiteOrNull(poseCoverageFraction),
+    poseCoverageFraction: poseCoverageFraction == null
+        ? null
+        : finiteOrNull(poseCoverageFraction),
     frames: frames,
     participantId: participantId,
     captureSessionId: captureSessionId,

@@ -28,28 +28,32 @@ class ExtractedFrames {
 }
 
 class FrameExtractor {
-  /// Fallback frame rate if ffprobe can't report one.
-  static const double _defaultFps = 30.0;
-
   /// Extract all frames of [videoPath] as JPEGs and report the video's fps.
   Future<ExtractedFrames> extract(String videoPath) async {
+    final fps = await _probeFps(videoPath);
     final tempRoot = await getTemporaryDirectory();
     final workingDir = await Directory(
       p.join(tempRoot.path, 'frames_${DateTime.now().millisecondsSinceEpoch}'),
     ).create(recursive: true);
 
-    final fps = await _probeFps(videoPath);
-
     // -vsync 0 keeps every source frame; %05d zero-pads so lexical sort ==
     // temporal order. -qscale:v 2 keeps the JPEGs high quality for detection.
     final pattern = p.join(workingDir.path, 'frame_%05d.jpg');
-    final session = await FFmpegKit.execute(
-      '-i "$videoPath" -vsync 0 -qscale:v 2 "$pattern"',
-    );
+    final session = await FFmpegKit.executeWithArguments([
+      '-i',
+      videoPath,
+      '-map',
+      '0:v:0',
+      '-vsync',
+      '0',
+      '-qscale:v',
+      '2',
+      pattern
+    ]);
     final returnCode = await session.getReturnCode();
     if (!ReturnCode.isSuccess(returnCode)) {
-      final logs = await session.getAllLogsAsString();
-      throw StateError('Frame extraction failed: $logs');
+      await workingDir.delete(recursive: true);
+      throw StateError('Could not read this video. Try a shorter clip.');
     }
 
     final framePaths = workingDir
@@ -68,18 +72,22 @@ class FrameExtractor {
   }
 
   Future<double> _probeFps(String videoPath) async {
-    try {
-      final info = await FFprobeKit.getMediaInformation(videoPath);
-      final streams = info.getMediaInformation()?.getStreams() ?? const [];
-      for (final stream in streams) {
-        final rate = stream.getRealFrameRate() ?? stream.getAverageFrameRate();
+    final info = await FFprobeKit.getMediaInformation(videoPath);
+    final streams = info.getMediaInformation()?.getStreams() ?? const [];
+    for (final stream in streams) {
+      if (stream.getType() != 'video') continue;
+      for (final rate in [
+        stream.getAverageFrameRate(),
+        stream.getRealFrameRate()
+      ]) {
         final parsed = _parseRational(rate);
-        if (parsed != null && parsed > 0) return parsed;
+        if (parsed == null || !parsed.isFinite || parsed <= 0) continue;
+        if (parsed >= 15 && parsed <= 480) return parsed;
+        break;
       }
-    } catch (_) {
-      // Fall through to the default on any probe error.
     }
-    return _defaultFps;
+    throw const FormatException(
+        'Use a video with a readable frame rate between 15 and 480 fps.');
   }
 
   /// Parse ffprobe's "num/den" frame-rate strings (e.g. "30000/1001").

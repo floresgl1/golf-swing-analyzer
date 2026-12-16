@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
+import '../analysis/tracking.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'package:camera/camera.dart';
@@ -48,6 +51,52 @@ class _RecordScreenState extends State<RecordScreen> {
   bool _isRecording = false;
   double _zoom = 1, _baseZoom = 1, _maxZoom = 1;
   bool _busy = false;
+  String? framing;
+  Future<void> checkFrame() async {
+    final camera = _controller;
+    if (_busy || camera == null || _isRecording || _selfTimerRemaining != null) {
+      return;
+    }
+    _busy = true;
+    setState(() => framing = 'Step into frame · 5 s');
+    final detector = PoseDetector(
+        options: PoseDetectorOptions(mode: PoseDetectionMode.single));
+    File? photo;
+    try {
+      await Future<void>.delayed(const Duration(seconds: 5));
+      if (!mounted || camera != _controller) return;
+      photo = File((await camera.takePicture()).path);
+      final poses =
+          await detector.processImage(InputImage.fromFilePath(photo.path));
+      final ok = poses.length == 1 &&
+          [
+            PoseLandmarkType.nose,
+            PoseLandmarkType.leftShoulder,
+            PoseLandmarkType.rightShoulder,
+            PoseLandmarkType.leftHip,
+            PoseLandmarkType.rightHip,
+            PoseLandmarkType.leftAnkle,
+            PoseLandmarkType.rightAnkle
+          ].every((p) => (poses.single.landmarks[p]?.likelihood ?? 0) >= .65);
+      if (mounted) {
+        setState(() =>
+            framing = ok ? 'Head to ankles detected' : 'Step back into view');
+      }
+    } catch (_) {
+      if (mounted) setState(() => framing = 'Check unavailable');
+    } finally {
+      try {
+        await photo?.delete();
+      } catch (_) {}
+      _busy = false;
+      await detector.close();
+      if (mounted) {
+        await Future<void>.delayed(const Duration(seconds: 4));
+        if (mounted && !_busy) setState(() => framing = null);
+      }
+    }
+  }
+
   void _notice(String message) {
     if (mounted) {
       ScaffoldMessenger.of(context)
@@ -101,6 +150,7 @@ class _RecordScreenState extends State<RecordScreen> {
   /// The fault the golfer wants to work on this swing, or null for a full swing
   /// check. Every detector still runs; this only sets the report's focus.
   String? _targeting;
+  String view = 'Face-on';
 
   /// Which hand the golfer swings with. This is not cosmetic: it picks the
   /// wrist phase detection tracks, and every measurement is sampled at the
@@ -196,6 +246,8 @@ class _RecordScreenState extends State<RecordScreen> {
   /// Start a 3-second countdown before recording begins. Gives the golfer time
   /// to step back from the phone.
   void _startSelfTimer() {
+    if (_busy) return;
+    SystemSound.play(SystemSoundType.click);
     setState(() => _selfTimerRemaining = 3);
     HapticFeedback.mediumImpact();
     _selfTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
@@ -210,6 +262,7 @@ class _RecordScreenState extends State<RecordScreen> {
         _startRecording();
       } else {
         HapticFeedback.lightImpact();
+        SystemSound.play(SystemSoundType.click);
         setState(() => _selfTimerRemaining = remaining);
       }
     });
@@ -239,6 +292,7 @@ class _RecordScreenState extends State<RecordScreen> {
     if (!mounted) return;
     HapticFeedback.heavyImpact();
     _startElapsedTimer();
+    SystemSound.play(SystemSoundType.click);
     setState(() => _isRecording = true);
   }
 
@@ -274,6 +328,10 @@ class _RecordScreenState extends State<RecordScreen> {
       MaterialPageRoute<void>(
         builder: (_) => SwingPreviewScreen(
           videoPath: path,
+          initialView: imported ? 'Unknown' : view,
+          record: (id) {
+            if (mounted) setState(() => _targeting = id);
+          },
           imported: imported,
           drills: widget.drills,
           handedness: _handedness,
@@ -348,6 +406,10 @@ class _RecordScreenState extends State<RecordScreen> {
                 }
               },
               child: _ViewfinderLayout(
+                framing: framing,
+                checkFrame: checkFrame,
+                view: view,
+                onView: (v) => setState(() => view = v),
                 controller: _controller!,
                 isRecording: _isRecording,
                 selfTimerRemaining: _selfTimerRemaining,
@@ -381,6 +443,10 @@ class _RecordScreenState extends State<RecordScreen> {
 
 class _ViewfinderLayout extends StatelessWidget {
   const _ViewfinderLayout({
+    required this.framing,
+    required this.checkFrame,
+    required this.view,
+    required this.onView,
     required this.controller,
     required this.isRecording,
     required this.selfTimerRemaining,
@@ -397,6 +463,10 @@ class _ViewfinderLayout extends StatelessWidget {
     required this.onSelfTimerTap,
   });
 
+  final String? framing;
+  final VoidCallback checkFrame;
+  final String view;
+  final ValueChanged<String> onView;
   final CameraController controller;
   final bool isRecording;
   final int? selfTimerRemaining;
@@ -443,6 +513,21 @@ class _ViewfinderLayout extends StatelessWidget {
         // Framing guide overlay — always visible when not recording.
         if (!isRecording && selfTimerRemaining == null) const _FramingGuide(),
 
+        if (!isRecording && selfTimerRemaining == null)
+          Positioned(
+              left: 10,
+              top: 64,
+              child: SafeArea(
+                  child: ActionChip(
+                      backgroundColor: framing == 'Head to ankles detected'
+                          ? Theme.of(context).colorScheme.primary
+                          : sc.scrim,
+                      label: Text(framing ?? 'Check framing · 5 s',
+                          style: TextStyle(
+                              color: framing == 'Head to ankles detected'
+                                  ? Theme.of(context).colorScheme.onPrimary
+                                  : sc.onScrim)),
+                      onPressed: framing == null ? checkFrame : null))),
         // Self-timer countdown overlay.
         if (selfTimerRemaining != null)
           _SelfTimerOverlay(remaining: selfTimerRemaining!),
@@ -531,13 +616,19 @@ class _ViewfinderLayout extends StatelessWidget {
                         color: sc.scrim,
                         borderRadius: BorderRadius.circular(16),
                       ),
-                      child: Text(
-                        'RangeRep   •   Side view, full body in frame',
-                        style: TextStyle(
-                            color: sc.onScrim,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500),
-                      ),
+                      child: PopupMenuButton<String>(
+                          onSelected: onView,
+                          itemBuilder: (_) => [
+                                for (final v in views.skip(1))
+                                  PopupMenuItem(value: v, child: Text(v))
+                              ],
+                          child: Text(
+                            '$view ▾   •   Full body in frame',
+                            style: TextStyle(
+                                color: sc.onScrim,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500),
+                          )),
                     ),
                   if (isRecording)
                     Container(
@@ -633,7 +724,7 @@ class _ViewfinderLayout extends StatelessWidget {
                       Gap.hlg,
                       // Balance the row.
                       SizedBox(
-                          width: 48,
+                          width: 62,
                           child: isRecording
                               ? null
                               : IconButton(
@@ -641,8 +732,15 @@ class _ViewfinderLayout extends StatelessWidget {
                                   onPressed: selfTimerRemaining == null
                                       ? onImport
                                       : null,
-                                  icon: const Icon(
-                                      Icons.video_library_outlined))),
+                                  icon: const Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.video_library_outlined),
+                                        Text('Import',
+                                            style: TextStyle(
+                                                fontSize: 11,
+                                                color: Colors.white))
+                                      ]))),
                     ],
                   ),
                 ],
@@ -737,44 +835,43 @@ class _FramingGuidePainter extends CustomPainter {
       paint,
     );
 
-    // Simplified golfer silhouette — head, torso, stance.
-    final headCenterY = size.height * 0.22;
-    const headRadius = 14.0;
-
-    // Head
-    canvas.drawCircle(Offset(centerX, headCenterY), headRadius, paint);
-
-    // Shoulders
-    final shoulderY = headCenterY + headRadius + 6;
-    canvas.drawLine(
-      Offset(centerX - 24, shoulderY),
-      Offset(centerX + 24, shoulderY),
-      paint,
-    );
-
-    // Torso
-    final hipY = shoulderY + 50;
-    canvas.drawLine(Offset(centerX, shoulderY), Offset(centerX, hipY), paint);
-
-    // Hips
-    canvas.drawLine(
-      Offset(centerX - 18, hipY),
-      Offset(centerX + 18, hipY),
-      paint,
-    );
-
-    // Legs — slight stance width
-    final footY = hipY + 55;
-    canvas.drawLine(
-        Offset(centerX - 18, hipY), Offset(centerX - 22, footY), paint);
-    canvas.drawLine(
-        Offset(centerX + 18, hipY), Offset(centerX + 22, footY), paint);
-
-    // Feet
-    canvas.drawLine(
-        Offset(centerX - 22, footY), Offset(centerX - 22 - 8, footY), paint);
-    canvas.drawLine(
-        Offset(centerX + 22, footY), Offset(centerX + 22 + 8, footY), paint);
+    // A setup outline scaled to the available preview.
+    canvas.translate(centerX, size.height * .21);
+    canvas.scale(size.height * .53 / 300);
+    final body = Path()
+      ..moveTo(-10, 40)
+      ..quadraticBezierTo(-50, 42, -43, 80)
+      ..lineTo(-31, 142)
+      ..lineTo(-46, 210)
+      ..lineTo(-59, 280)
+      ..lineTo(-73, 290)
+      ..lineTo(-73, 298)
+      ..lineTo(-40, 298)
+      ..lineTo(-23, 222)
+      ..lineTo(0, 174)
+      ..lineTo(23, 222)
+      ..lineTo(40, 298)
+      ..lineTo(73, 298)
+      ..lineTo(73, 290)
+      ..lineTo(59, 280)
+      ..lineTo(46, 210)
+      ..lineTo(31, 142)
+      ..lineTo(43, 80)
+      ..quadraticBezierTo(50, 42, 10, 40)
+      ..close();
+    canvas.drawPath(body, paint);
+    canvas.drawOval(const Rect.fromLTWH(-18, -4, 36, 44), paint);
+    canvas.drawPath(
+        Path()
+          ..moveTo(-38, 58)
+          ..lineTo(-22, 117)
+          ..lineTo(0, 154)
+          ..lineTo(22, 117)
+          ..lineTo(38, 58)
+          ..moveTo(0, 154)
+          ..lineTo(18, 290)
+          ..lineTo(32, 290),
+        paint);
   }
 
   @override
@@ -869,7 +966,9 @@ class _FocusPicker extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            color: selected ? sc.onScrim : sc.onScrim.withValues(alpha: 0.7),
+            color: selected
+                ? Theme.of(context).colorScheme.onPrimary
+                : sc.onScrim.withValues(alpha: 0.7),
             fontSize: 13,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
           ),

@@ -55,7 +55,7 @@ class PoseEstimator {
   Future<FrameFeatures> featuresForFrame(String framePath) async {
     final input = InputImage.fromFilePath(framePath);
     final poses = await _detector.processImage(input);
-    if (poses.isEmpty) return const FrameFeatures.missing();
+    if (poses.length != 1) return const FrameFeatures.missing();
 
     final lm = poses.first.landmarks;
     final leftEye = lm[PoseLandmarkType.leftEye];
@@ -95,9 +95,11 @@ class PoseEstimator {
     final shoulderY = (leftShoulder.y + rightShoulder.y) / 2;
     final hipX = (leftHip.x + rightHip.x) / 2;
     final hipY = (leftHip.y + rightHip.y) / 2;
-    final torso = math.sqrt(
-      math.pow(shoulderX - hipX, 2) + math.pow(shoulderY - hipY, 2),
-    ).toDouble();
+    final torso = math
+        .sqrt(
+          math.pow(shoulderX - hipX, 2) + math.pow(shoulderY - hipY, 2),
+        )
+        .toDouble();
 
     return FrameFeatures(
       eyeX: eyeX,
@@ -109,6 +111,33 @@ class PoseEstimator {
       torso: torso,
       wristY: wrist.y,
       poseConfidence: confidence,
+      joints: [
+        for (final type in [
+          PoseLandmarkType.leftShoulder,
+          PoseLandmarkType.rightShoulder,
+          PoseLandmarkType.leftHip,
+          PoseLandmarkType.rightHip,
+          PoseLandmarkType.leftElbow,
+          PoseLandmarkType.rightElbow,
+          PoseLandmarkType.leftWrist,
+          PoseLandmarkType.rightWrist,
+          PoseLandmarkType.leftKnee,
+          PoseLandmarkType.rightKnee,
+          PoseLandmarkType.leftAnkle,
+          PoseLandmarkType.rightAnkle,
+          PoseLandmarkType.nose
+        ])
+          if (lm[type] != null &&
+              lm[type]!.likelihood >= .5 &&
+              lm[type]!.x.isFinite &&
+              lm[type]!.y.isFinite) ...[
+            lm[type]!.x.roundToDouble(),
+            lm[type]!.y.roundToDouble()
+          ] else ...[
+            -1.0,
+            -1.0
+          ]
+      ],
     );
   }
 

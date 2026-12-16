@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../analysis/tracking.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:path_provider/path_provider.dart';
@@ -20,10 +21,14 @@ import 'theme/app_theme.dart';
 /// A one-to-twelve-second selection narrows the phase search. Imports are
 /// transcoded to a fresh temporary file before the clip store takes ownership.
 class SwingPreviewScreen extends StatefulWidget {
+  final String initialView;
+  final ValueChanged<String?> record;
   const SwingPreviewScreen({
     super.key,
     required this.videoPath,
     this.imported = false,
+    required this.initialView,
+    required this.record,
     required this.drills,
     required this.handedness,
     required this.participantId,
@@ -49,6 +54,8 @@ class SwingPreviewScreen extends StatefulWidget {
 
 class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
   late final VideoPlayerController _controller;
+  late String view = widget.initialView;
+  String club = 'Club';
   bool _initialized = false;
   bool _error = false;
   bool _working = false;
@@ -158,6 +165,9 @@ class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
       MaterialPageRoute<void>(
         builder: (_) => AnalyzingScreen(
           videoPath: path,
+          view: view,
+          club: club,
+          record: widget.record,
           drills: widget.drills,
           handedness: widget.handedness,
           targeting: widget.targeting,
@@ -290,6 +300,31 @@ class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    Container(
+                        color: sc.scrim,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Wrap(spacing: 14, children: [
+                          for (final values in [views, clubs])
+                            DropdownButton<String>(
+                                value: values == views ? view : club,
+                                items: [
+                                  for (final v in values)
+                                    DropdownMenuItem(
+                                        value: v,
+                                        child: Text(v == 'Unknown'
+                                            ? 'Camera angle'
+                                            : v))
+                                ],
+                                onChanged: _working
+                                    ? null
+                                    : (v) => setState(() {
+                                          if (values == views) {
+                                            view = v!;
+                                          } else {
+                                            club = v!;
+                                          }
+                                        }))
+                        ])),
                     if (_window case final w?) ...[
                       Text(
                           'Select one swing · ${(w.start / 1000).toStringAsFixed(1)}–${(w.end / 1000).toStringAsFixed(1)} s',

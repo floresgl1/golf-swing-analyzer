@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:flutter/services.dart';
 
 import '../analysis/measurement_basis.dart' show appVersion;
@@ -284,9 +285,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             SwitchListTile(
               title: const Text('Share anonymous beta counts'),
               subtitle: const Text(
-                'Help RangeRep count analysis attempts, failures, reports and '
-                'return days via PostHog. No clips, measurements or golfer IDs. '
-                'Turn off anytime to stop sharing and reset local counts.',
+                'Share usage counts with PostHog. No videos, swing measurements or golfer IDs. Switch off to stop sharing and reset local counts.',
               ),
               value: BetaMetrics.instance.enabled,
               onChanged: _savingMetrics ? null : _changeMetrics,
@@ -325,14 +324,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: Wrap(
               runSpacing: 8,
               children: [
-                OutlinedButton.icon(
-                  onPressed:
-                      _deletingClips || _clipCount == 0 ? null : _deleteClips,
-                  icon: const Icon(Icons.delete_outline),
-                  label:
-                      Text(_deletingClips ? 'Deleting…' : 'Delete all videos'),
-                ),
-                Gap.hsm,
                 FilledButton.icon(
                   key: _exportButtonKey,
                   onPressed: _exporting ? null : _export,
@@ -433,7 +424,62 @@ class _ProfileScreenState extends State<ProfileScreen> {
           // -----------------------------------------------------------------
           // About — version, anonymous ID, at the very bottom.
           // -----------------------------------------------------------------
-          _DiagnosticsSection(participantId: _participant.id),
+          ExpansionTile(
+              title: const Text('Remove local recordings'),
+              children: [
+                OutlinedButton.icon(
+                  onPressed:
+                      _deletingClips || _clipCount == 0 ? null : _deleteClips,
+                  icon: const Icon(Icons.delete_outline),
+                  label:
+                      Text(_deletingClips ? 'Deleting…' : 'Delete all videos'),
+                ),
+              ]),
+          Builder(
+              builder: (ctx) => ListTile(
+                  leading: const Icon(Icons.feedback_outlined),
+                  title: const Text('Share beta feedback'),
+                  subtitle:
+                      const Text('Write a note and choose where to send it.'),
+                  onTap: () async {
+                    final box = ctx.findRenderObject() as RenderBox;
+                    final rect = box.localToGlobal(Offset.zero) & box.size;
+                    String note = '';
+                    final value = await showDialog<String>(
+                        context: ctx,
+                        builder: (c) => AlertDialog(
+                                title: const Text('Feedback'),
+                                content: TextField(
+                                    maxLines: 4,
+                                    onChanged: (s) => note = s,
+                                    decoration: const InputDecoration(
+                                        hintText:
+                                            'What happened? What did you expect?')),
+                                actions: [
+                                  TextButton(
+                                      onPressed: () => Navigator.pop(c),
+                                      child: const Text('Cancel')),
+                                  FilledButton(
+                                      onPressed: () =>
+                                          Navigator.pop(c, note.trim()),
+                                      child: const Text('Share…'))
+                                ]));
+                    if (value != null && value.isNotEmpty && ctx.mounted) {
+                      try {
+                        await Share.share(
+                            'RangeRep $appVersion feedback\n$value',
+                            sharePositionOrigin: rect);
+                      } catch (_) {
+                        if (ctx.mounted) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
+                              content: Text('Share unavailable.')));
+                        }
+                      }
+                    }
+                  })),
+          ExpansionTile(
+              title: const Text('Version and diagnostics'),
+              children: [_DiagnosticsSection(participantId: _participant.id)]),
         ],
       ),
     );

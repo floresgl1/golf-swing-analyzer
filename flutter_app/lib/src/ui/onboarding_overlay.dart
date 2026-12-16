@@ -70,7 +70,7 @@ class _OnboardingOverlayState extends State<OnboardingOverlay> {
                     iconColor: sc.focus,
                     title: 'How to film',
                     body: 'Set your phone at hip height, about 3 metres away, '
-                        'facing your lead side.\n\n'
+                        'face-on for head movement or down the line for torso tilt.\n\n'
                         'Keep your whole body in frame from address through '
                         'finish — hips, shoulders, and feet all need to be '
                         'visible the whole time.',

@@ -84,7 +84,14 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: [
-        SwingsScreen(home: true, go: _go),
+        SwingsScreen(
+            drills: widget.drills,
+            record: (id) {
+              _go(1);
+              _focus = id;
+            },
+            home: true,
+            go: _go),
         RecordScreen(
             initialFocus: _focus,
             lockTabs: (v) => setState(() => _locked = v),
@@ -92,7 +99,14 @@ class _HomeShellState extends State<HomeShell> {
             cameras: widget.cameras,
             participant: _participant,
             captureSession: widget.captureSession),
-        SwingsScreen(home: false, go: _go),
+        SwingsScreen(
+            drills: widget.drills,
+            record: (id) {
+              _go(1);
+              _focus = id;
+            },
+            home: false,
+            go: _go),
         PracticeScreen(
             drills: widget.drills,
             record: (id) {
