@@ -3,7 +3,7 @@ description: >-
   Cross-platform golf swing analyzer. Records a swing, runs on-device pose
   estimation, detects swing phases and faults, and recommends drills.
 publish_to: "none"
-version: 1.6.0+2
+version: 1.7.0+1
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -60,14 +60,14 @@ flutter_launcher_icons:
   # App Store rejects icons carrying an alpha channel, even a fully opaque one.
   remove_alpha_ios: true
   min_sdk_android: 21
-  # Android adaptive icon: the arc+dots foreground floats over the dark green
+  # Android adaptive icon: the swing mark foreground floats over the dark green
   # background so the OS can apply its own mask shape (circle, squircle, etc.).
-  adaptive_icon_background: "#0B1D13"
+  adaptive_icon_background: "#091F19"
   adaptive_icon_foreground: "assets/icon_foreground.png"
 
 flutter_native_splash:
   # Dark green background matching the app icon and camera-first palette.
-  color: "#0B1D13"
+  color: "#091F19"
   # The icon centered on the splash screen — same asset as the app icon.
   image: assets/icon.png
   android: true
@@ -75,7 +75,7 @@ flutter_native_splash:
   # Android 12+ splash screen (uses the adaptive icon by default; the image
   # override keeps the full icon consistent with iOS).
   android_12:
-    color: "#0B1D13"
+    color: "#091F19"
     image: assets/icon.png
 
 flutter:
