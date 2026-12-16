@@ -13,9 +13,11 @@ class BatchScreen extends StatefulWidget {
   const BatchScreen(
       {super.key,
       required this.items,
+      this.subset = false,
       required this.participant,
       required this.drills});
   final List<Entry> items;
+  final bool subset;
   final Participant participant;
   final List<Drill> drills;
   @override
@@ -25,8 +27,9 @@ class BatchScreen extends StatefulWidget {
 class _BatchState extends State<BatchScreen> with WidgetsBindingObserver {
   late final remaining =
       widget.items.where((e) => !alreadyUpdated(e.report)).toList();
-  late bool skip =
-      remaining.isNotEmpty && remaining.length < widget.items.length;
+  late bool skip = !widget.subset &&
+      remaining.isNotEmpty &&
+      remaining.length < widget.items.length;
   String view = 'Unknown', club = 'Club', status = '';
   BatchQueue<Entry>? queue;
   bool running = false;
@@ -135,7 +138,8 @@ class _BatchState extends State<BatchScreen> with WidgetsBindingObserver {
         child: Scaffold(
             appBar: AppBar(
                 automaticallyImplyLeading: !running,
-                title: const Text('Reanalyze all')),
+                title: Text(
+                    widget.subset ? 'Reanalyze selected' : 'Reanalyze all')),
             bottomNavigationBar: q == null
                 ? SafeArea(
                     top: false,
@@ -150,8 +154,12 @@ class _BatchState extends State<BatchScreen> with WidgetsBindingObserver {
                 Text('${widget.items.length} saved videos',
                     style: style.headlineMedium),
                 const SizedBox(height: 12),
-                const Text(
-                    'Includes all saved videos, even filtered ones. Original videos and reports stay on this phone.'),
+                if (widget.subset)
+                  const Text(
+                      'Only selected videos will be checked. Original reports and videos stay on this phone.')
+                else
+                  const Text(
+                      'Includes all saved videos, even filtered ones. Original videos and reports stay on this phone.'),
                 const SizedBox(height: 12),
                 const Text(
                     'Keep the app open. This may take several minutes. You can stop and return later.'),

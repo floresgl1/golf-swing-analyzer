@@ -300,41 +300,97 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
 
-          // -----------------------------------------------------------------
-          // Recordings — the golfer's own clips, front and center.
-          // -----------------------------------------------------------------
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Text('Video storage', style: theme.textTheme.titleMedium),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Text(
-              _clips == null
-                  ? 'Every swing you record is kept on this phone. '
-                      'Recordings stay local unless you share them.'
-                  : '$_clipCount recording${_clipCount == 1 ? '' : 's'}, '
-                      '${formatClipBytes(_clipBytes)}. '
-                      'View or share clips in Library.',
-              style: theme.textTheme.bodySmall,
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: Wrap(
-              runSpacing: 8,
+          ExpansionTile(
+              leading: const Icon(Icons.storage_outlined),
+              title: const Text('Storage and export'),
+              subtitle: Text(_clips == null
+                  ? 'Manage saved videos'
+                  : '$_clipCount recordings · ${formatClipBytes(_clipBytes)}'),
               children: [
-                FilledButton.icon(
-                  key: _exportButtonKey,
-                  onPressed: _exporting ? null : _export,
-                  icon: const Icon(Icons.ios_share),
-                  label: Text(_exporting ? 'Preparing…' : 'Export swing data'),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Text(
+                    _clips == null
+                        ? 'Every swing you record is kept on this phone. '
+                            'Recordings stay local unless you share them.'
+                        : '$_clipCount recording${_clipCount == 1 ? '' : 's'}, '
+                            '${formatClipBytes(_clipBytes)}. '
+                            'View or share clips in Library.',
+                    style: theme.textTheme.bodySmall,
+                  ),
                 ),
-              ],
-            ),
-          ),
-          const Divider(height: 32),
-
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: Wrap(
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        key: _exportButtonKey,
+                        onPressed: _exporting ? null : _export,
+                        icon: const Icon(Icons.ios_share),
+                        label: Text(
+                            _exporting ? 'Preparing…' : 'Export swing data'),
+                      ),
+                    ],
+                  ),
+                ),
+                ExpansionTile(
+                    title: const Text('Remove local recordings'),
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: _deletingClips || _clipCount == 0
+                            ? null
+                            : _deleteClips,
+                        icon: const Icon(Icons.delete_outline),
+                        label: Text(
+                            _deletingClips ? 'Deleting…' : 'Delete all videos'),
+                      ),
+                    ]),
+              ]),
+          const Divider(),
+          const ListTile(title: Text('Beta support')),
+          Builder(
+              builder: (ctx) => ListTile(
+                  leading: const Icon(Icons.feedback_outlined),
+                  title: const Text('Share beta feedback'),
+                  subtitle:
+                      const Text('Write a note and choose where to send it.'),
+                  onTap: () async {
+                    final box = ctx.findRenderObject() as RenderBox;
+                    final rect = box.localToGlobal(Offset.zero) & box.size;
+                    String note = '';
+                    final value = await showDialog<String>(
+                        context: ctx,
+                        builder: (c) => AlertDialog(
+                                title: const Text('Feedback'),
+                                content: TextField(
+                                    maxLines: 4,
+                                    onChanged: (s) => note = s,
+                                    decoration: const InputDecoration(
+                                        hintText:
+                                            'What happened? What did you expect?')),
+                                actions: [
+                                  TextButton(
+                                      onPressed: () => Navigator.pop(c),
+                                      child: const Text('Cancel')),
+                                  FilledButton(
+                                      onPressed: () =>
+                                          Navigator.pop(c, note.trim()),
+                                      child: const Text('Share…'))
+                                ]));
+                    if (value != null && value.isNotEmpty && ctx.mounted) {
+                      try {
+                        await Share.share(
+                            'RangeRep $appVersion feedback\n$value',
+                            sharePositionOrigin: rect);
+                      } catch (_) {
+                        if (ctx.mounted) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
+                              content: Text('Share unavailable.')));
+                        }
+                      }
+                    }
+                  })),
           // -----------------------------------------------------------------
           // Help improve the app — coach reports & calibration behind an
           // expansion tile so research controls don't dominate the page.
@@ -419,65 +475,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ],
             ),
           ),
-          const Divider(height: 32),
-
-          // -----------------------------------------------------------------
-          // About — version, anonymous ID, at the very bottom.
-          // -----------------------------------------------------------------
           ExpansionTile(
-              title: const Text('Remove local recordings'),
-              children: [
-                OutlinedButton.icon(
-                  onPressed:
-                      _deletingClips || _clipCount == 0 ? null : _deleteClips,
-                  icon: const Icon(Icons.delete_outline),
-                  label:
-                      Text(_deletingClips ? 'Deleting…' : 'Delete all videos'),
-                ),
-              ]),
-          Builder(
-              builder: (ctx) => ListTile(
-                  leading: const Icon(Icons.feedback_outlined),
-                  title: const Text('Share beta feedback'),
-                  subtitle:
-                      const Text('Write a note and choose where to send it.'),
-                  onTap: () async {
-                    final box = ctx.findRenderObject() as RenderBox;
-                    final rect = box.localToGlobal(Offset.zero) & box.size;
-                    String note = '';
-                    final value = await showDialog<String>(
-                        context: ctx,
-                        builder: (c) => AlertDialog(
-                                title: const Text('Feedback'),
-                                content: TextField(
-                                    maxLines: 4,
-                                    onChanged: (s) => note = s,
-                                    decoration: const InputDecoration(
-                                        hintText:
-                                            'What happened? What did you expect?')),
-                                actions: [
-                                  TextButton(
-                                      onPressed: () => Navigator.pop(c),
-                                      child: const Text('Cancel')),
-                                  FilledButton(
-                                      onPressed: () =>
-                                          Navigator.pop(c, note.trim()),
-                                      child: const Text('Share…'))
-                                ]));
-                    if (value != null && value.isNotEmpty && ctx.mounted) {
-                      try {
-                        await Share.share(
-                            'RangeRep $appVersion feedback\n$value',
-                            sharePositionOrigin: rect);
-                      } catch (_) {
-                        if (ctx.mounted) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
-                              content: Text('Share unavailable.')));
-                        }
-                      }
-                    }
-                  })),
-          ExpansionTile(
+              leading: const Icon(Icons.info_outline),
               title: const Text('Version and diagnostics'),
               children: [_DiagnosticsSection(participantId: _participant.id)]),
         ],

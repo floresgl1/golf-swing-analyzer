@@ -1,3 +1,5 @@
+import 'range_screen.dart';
+import '../services/swing_analyzer.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
@@ -54,7 +56,10 @@ class _RecordScreenState extends State<RecordScreen> {
   String? framing;
   Future<void> checkFrame() async {
     final camera = _controller;
-    if (_busy || camera == null || _isRecording || _selfTimerRemaining != null) {
+    if (_busy ||
+        camera == null ||
+        _isRecording ||
+        _selfTimerRemaining != null) {
       return;
     }
     _busy = true;
@@ -94,6 +99,32 @@ class _RecordScreenState extends State<RecordScreen> {
         await Future<void>.delayed(const Duration(seconds: 4));
         if (mounted && !_busy) setState(() => framing = null);
       }
+    }
+  }
+
+  Future<void> _range() async {
+    if (_busy || _isRecording || _selfTimerRemaining != null) return;
+    if (widget.participant.calibrationMode) {
+      _notice('Turn off calibration in Settings for range mode.');
+      return;
+    }
+    _busy = true;
+    final rangeAnalyzer = SwingAnalyzer(
+        drills: widget.drills,
+        handedness: _handedness,
+        participantId: widget.participant.id,
+        captureSessionId: widget.captureSession.id);
+    try {
+      await Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+              builder: (_) => RangeScreen(
+                  camera: _controller!,
+                  initialView: view,
+                  focus: _targeting,
+                  analyzer: rangeAnalyzer)));
+    } finally {
+      _busy = false;
     }
   }
 
@@ -203,6 +234,7 @@ class _RecordScreenState extends State<RecordScreen> {
       camera,
       ResolutionPreset.high,
       enableAudio: false,
+      imageFormatGroup: Platform.isIOS ? ImageFormatGroup.bgra8888 : null,
     );
     _controller = controller;
     _zoom = _maxZoom = 1;
@@ -408,6 +440,7 @@ class _RecordScreenState extends State<RecordScreen> {
               child: _ViewfinderLayout(
                 framing: framing,
                 checkFrame: checkFrame,
+                range: _range,
                 view: view,
                 onView: (v) => setState(() => view = v),
                 controller: _controller!,
@@ -444,6 +477,7 @@ class _RecordScreenState extends State<RecordScreen> {
 class _ViewfinderLayout extends StatelessWidget {
   const _ViewfinderLayout({
     required this.framing,
+    required this.range,
     required this.checkFrame,
     required this.view,
     required this.onView,
@@ -464,6 +498,7 @@ class _ViewfinderLayout extends StatelessWidget {
   });
 
   final String? framing;
+  final VoidCallback range;
   final VoidCallback checkFrame;
   final String view;
   final ValueChanged<String> onView;
@@ -528,6 +563,15 @@ class _ViewfinderLayout extends StatelessWidget {
                                   ? Theme.of(context).colorScheme.onPrimary
                                   : sc.onScrim)),
                       onPressed: framing == null ? checkFrame : null))),
+        if (Platform.isIOS && !isRecording && selfTimerRemaining == null)
+          Positioned(
+              left: 10,
+              top: 118,
+              child: SafeArea(
+                  child: FilledButton.icon(
+                      onPressed: range,
+                      icon: const Icon(Icons.repeat),
+                      label: const Text('Range mode')))),
         // Self-timer countdown overlay.
         if (selfTimerRemaining != null)
           _SelfTimerOverlay(remaining: selfTimerRemaining!),
