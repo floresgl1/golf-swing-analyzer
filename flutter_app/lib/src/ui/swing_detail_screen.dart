@@ -1,3 +1,4 @@
+import 'tags.dart';
 import 'package:flutter/material.dart';
 import '../analysis/drill_recommender.dart';
 import '../analysis/swing_history.dart';
@@ -40,6 +41,8 @@ class SwingDetailScreen extends StatefulWidget {
       required this.record,
       this.path,
       this.reanalyze,
+      this.onSaved,
+      this.readOnly = false,
       this.original,
       this.failed = false,
       this.stills,
@@ -50,6 +53,8 @@ class SwingDetailScreen extends StatefulWidget {
   final ValueChanged<String?> record;
   final String? path;
   final VoidCallback? reanalyze;
+  final ValueChanged<SwingSession>? onSaved;
+  final bool readOnly;
   final SwingSession? original;
   final bool failed;
   final List<KeyFrame>? stills;
@@ -58,7 +63,20 @@ class SwingDetailScreen extends StatefulWidget {
 }
 
 class _Detail extends State<SwingDetailScreen> {
-  final player = GlobalKey<ReviewPlayerState>();
+  var player = GlobalKey<ReviewPlayerState>();
+  late SwingSession current = widget.session;
+  Future<void> save(SwingSession r) async {
+    await saveRevision(r);
+    if (!mounted) return;
+    widget.onSaved?.call(r);
+    setState(() {
+      current = r;
+      player = GlobalKey<ReviewPlayerState>();
+    });
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Positions saved and measurements recalculated.')));
+  }
+
   void record(String? id) {
     final action = widget.record;
     Navigator.of(context).popUntil((route) => route.isFirst);
@@ -67,7 +85,7 @@ class _Detail extends State<SwingDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final r = widget.session, theme = Theme.of(context), c = theme.colorScheme;
+    final r = current, theme = Theme.of(context), c = theme.colorScheme;
     final focus = r.focusId;
     final drill =
         focus == null ? null : drillsForFault(focus, widget.drills).firstOrNull;
@@ -109,6 +127,7 @@ class _Detail extends State<SwingDetailScreen> {
                                   MaterialPageRoute<void>(
                                       builder: (_) => SwingDetailScreen(
                                           session: widget.original!,
+                                          readOnly: true,
                                           path: widget.path,
                                           drills: widget.drills,
                                           record: widget.record)));
@@ -116,11 +135,20 @@ class _Detail extends State<SwingDetailScreen> {
                             child: const Text('View original report'))
                     ]),
                   if (widget.path != null)
-                    ReviewPlayer([(path: widget.path!, report: r)], key: player)
+                    ReviewPlayer([(path: widget.path!, report: r)],
+                        key: player,
+                        onEdit: widget.readOnly ||
+                                widget.failed ||
+                                r.clipName == null
+                            ? null
+                            : save)
                   else
                     const Text(
                         'Original video unavailable. Reanalysis requires the saved clip.'),
-                  if (widget.stills?.isNotEmpty == true)
+                  if (r.review?['manual'] == true)
+                    const Text('Manually marked positions'),
+                  if (widget.stills?.isNotEmpty == true &&
+                      r.review?['manual'] != true)
                     ExpansionTile(
                         title: const Text('Key positions'),
                         children: [PhaseMontage(keyFrames: widget.stills!)]),
@@ -182,8 +210,18 @@ class _Detail extends State<SwingDetailScreen> {
                   Text('Measurements', style: theme.textTheme.titleLarge),
                   const Text(
                       'Distances are percentages of your torso length at setup. Tap a measurement for details.'),
+                  if (r.checked)
+                    Text(switch (r.view) {
+                      'Down the line' =>
+                        'Film face-on to measure head movement.',
+                      'Face-on' =>
+                        'Film down the line for hip rise and torso tilt.',
+                      _ =>
+                        'Choose a camera angle in Library → Edit tags to see movement estimates.'
+                    }),
                   for (final id in faultIds)
-                    if (r.faults.containsKey(id))
+                    if (r.faults.containsKey(id) &&
+                        (!r.checked || r.supports(id)))
                       Card(
                           child: ExpansionTile(
                               title: Text(faultLabels[id]!),

@@ -1,3 +1,4 @@
+import '../services/retry_notes.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -77,19 +78,40 @@ class _BatchState extends State<BatchScreen> with WidgetsBindingObserver {
         if (mounted) setState(() => warning = 'Keep your screen awake.');
       }
       final store = revisionStore(await getApplicationDocumentsDirectory());
+      final notes = await RetryNotes.local();
+      Future<void> logNote(String clip, String? reason) async {
+        try {
+          await notes.set(clip, reason);
+        } catch (_) {
+          warning = 'Could not save retry notes.';
+        }
+      }
+
       await q.run((item) async {
-        if (mounted) setState(() => status = 'Reading video…');
-        await reviewVideo(item,
-            participant: widget.participant,
-            drills: widget.drills,
-            fallbackView: view,
-            fallbackClub: club,
-            check: q.check, progress: (window, fraction) {
-          final next = 'Section $window · ${(fraction * 100).round()}%';
-          if (mounted && next != status) setState(() => status = next);
-        }, save: (r) async {
-          await store.append(r);
-        });
+        try {
+          if (mounted) setState(() => status = 'Reading video…');
+          await reviewVideo(item,
+              participant: widget.participant,
+              drills: widget.drills,
+              fallbackView: view,
+              fallbackClub: club,
+              check: q.check, progress: (window, fraction) {
+            final next = 'Section $window · ${(fraction * 100).round()}%';
+            if (mounted && next != status) setState(() => status = next);
+          }, save: (r) async {
+            await store.append(r);
+          });
+          await logNote(item.clip!.name, null);
+        } on BatchStopped {
+          rethrow;
+        } catch (e) {
+          await logNote(
+              item.clip!.name,
+              e is FormatException
+                  ? e.message
+                  : 'Check video playback and storage.');
+          rethrow;
+        }
       }, () {
         if (mounted) setState(() {});
       });

@@ -128,7 +128,7 @@ class PoseEstimator {
           PoseLandmarkType.nose
         ])
           if (lm[type] != null &&
-              lm[type]!.likelihood >= .5 &&
+              lm[type]!.likelihood >= .70 &&
               lm[type]!.x.isFinite &&
               lm[type]!.y.isFinite) ...[
             lm[type]!.x.roundToDouble(),
