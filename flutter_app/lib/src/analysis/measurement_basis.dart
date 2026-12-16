@@ -33,7 +33,7 @@ import 'faults.dart';
 const int measurementAlgoVersion = 2;
 
 /// App build recorded alongside each swing. Mirrors `version:` in pubspec.yaml.
-const String appVersion = '1.2.1+1';
+const String appVersion = '1.2.2+1';
 
 // ---------------------------------------------------------------------------
 // Window constants — MIRRORED from faults.dart / swing_phases.dart.
