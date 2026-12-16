@@ -113,7 +113,20 @@ jobs:
             internal = detail && detail['attributes']['internalBuildState']
             puts "Version #{info.fetch('included',[]).find{|x|x['type']=='preReleaseVersions'}.dig('attributes','version')}"
             puts "Build 56 processing #{status}, internal #{internal}"
-            break if ['INVALID','FAILED'].include?(status) || (status=='VALID' && internal!='PROCESSING')
+            break if internal=='IN_BETA_TESTING'
+            groups = URI("https://api.appstoreconnect.apple.com/v1/apps/#{app}/betaGroups?filter%5BisInternalGroup%5D=true&include=builds&fields%5Bbuilds%5D=version")
+            result = Net::HTTP.get_response(groups,{"Authorization"=>"Bearer "+input+"."+enc.call(raw)})
+            puts "Groups HTTP #{result.code}"
+            if result.code=='200'
+              obj = JSON.parse(result.body)
+              versions = obj.fetch('included',[]).to_h{|x|[x['id'],x.dig('attributes','version')]}
+              obj.fetch('data').each do |group|
+                next unless group.dig('attributes','isInternalGroup')
+                builds = (group.dig('relationships','builds','data') || []).map{|b|versions[b['id']]}
+                puts "Internal group automatic #{group.dig('attributes','hasAccessToAllBuilds')}, 53 #{builds.include?('53')}, 56 #{builds.include?('56')}"
+              end
+            end
+            break
           end
           RB
       - name: Clean up
