@@ -11,14 +11,18 @@ Future<void> saveRevision(SwingSession r) async {
 }
 
 class TagsScreen extends StatefulWidget {
-  const TagsScreen(this.items, {super.key});
+  const TagsScreen(this.items, {super.key, this.preselect = false});
   final List<Entry> items;
+  final bool preselect;
   @override
   State<TagsScreen> createState() => _Tags();
 }
 
 class _Tags extends State<TagsScreen> {
-  final selected = <String>{};
+  late final selected = <String>{
+    if (widget.preselect)
+      for (final e in widget.items) e.id
+  };
   String? view, club;
   bool busy = false;
   String? warning;

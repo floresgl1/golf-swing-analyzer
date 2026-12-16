@@ -1,3 +1,6 @@
+import 'practice.dart';
+export 'practice.dart' show PracticeScreen, focusHint;
+import 'review_insights.dart' show consistency;
 import 'best_swing.dart';
 import '../services/retry_notes.dart';
 import 'tags.dart';
@@ -73,7 +76,198 @@ class _SwingsState extends State<SwingsScreen> {
   }
 
   String filter = 'All', club = 'Club';
-  bool comparing = false;
+  bool comparing = false, managing = false;
+  void modes({bool compare = false, bool manage = false}) => setState(() {
+        comparing = compare;
+        managing = manage;
+        selected.clear();
+      });
+  void pick(Entry e) {
+    if (comparing && e.report == null) return;
+    setState(() {
+      if (!selected.remove(e.id) && (!comparing || selected.length < 2)) {
+        selected.add(e.id);
+      }
+    });
+  }
+
+  Future<void> share(Entry e, BuildContext ctx) async {
+    final box = ctx.findRenderObject() as RenderBox;
+    try {
+      await shareClip(e.clip!,
+          origin: box.localToGlobal(Offset.zero) & box.size);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Sharing unavailable.')));
+      }
+    }
+  }
+
+  Future<void> editTags(List<Entry> items) async {
+    await Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+            builder: (_) =>
+                TagsScreen(items, preselect: managing || items.length == 1)));
+    if (mounted) {
+      club = 'Club';
+      modes();
+      await load();
+    }
+  }
+
+  Widget tile(Entry e) {
+    final scheme = Theme.of(context).colorScheme;
+    final home = widget.home,
+        star = stars.contains(e.id),
+        checked = selected.contains(e.id);
+    final choice = comparing || managing;
+    final isBest = e.report != null && bestKey == BestSwing.key(e.report!);
+    final tracked = e.clip != null && benchmarkReady(e.report);
+    final time = TimeOfDay.fromDateTime(e.time.toLocal()).format(context);
+    final clip = e.clip;
+    return Builder(builder: (ctx) {
+      final row = Card(
+          margin: const EdgeInsets.only(bottom: 6),
+          child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onLongPress: home || choice
+                  ? null
+                  : () {
+                      modes(manage: true);
+                      pick(e);
+                    },
+              onTap: choice
+                  ? () => pick(e)
+                  : () => open(e, video: filter == 'Videos'),
+              child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(vertical: 7, horizontal: 7),
+                  child: Row(children: [
+                    if (clip == null)
+                      const SizedBox(
+                          width: 56, child: Icon(Icons.analytics_outlined))
+                    else
+                      Flexible(
+                          flex: 4,
+                          child: InkWell(
+                              onTap: choice
+                                  ? () => pick(e)
+                                  : () => open(e, video: true),
+                              child: Thumb(
+                                  key: ValueKey((
+                                    clip.path,
+                                    e.report?.review?['analyzed_at']
+                                  )),
+                                  report: e.report,
+                                  clip: clip))),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        flex: 6,
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(time,
+                                  style:
+                                      Theme.of(context).textTheme.titleSmall),
+                              Text(
+                                  e.report == null
+                                      ? 'Video only'
+                                      : tempoLabel(e.report!.tempoRatio),
+                                  style: TextStyle(
+                                      color: scheme.onSurfaceVariant)),
+                              if (isBest)
+                                Text('🏆 Best swing',
+                                    style: TextStyle(
+                                        color: scheme.primary, fontSize: 12))
+                            ])),
+                    if (choice)
+                      Checkbox(
+                          value: checked,
+                          onChanged: comparing &&
+                                  (e.report == null ||
+                                      !checked && selected.length >= 2)
+                              ? null
+                              : (_) => pick(e))
+                    else ...[
+                      IconButton(
+                          tooltip: 'Favorite',
+                          onPressed: () => toggle(e.id),
+                          icon: Icon(star ? Icons.star : Icons.star_border,
+                              color: scheme.primary)),
+                      if (!home)
+                        PopupMenuButton<String>(
+                            tooltip: 'Swing actions',
+                            onSelected: (v) async {
+                              switch (v) {
+                                case 'best':
+                                  await chooseBest(e);
+                                case 'analyze':
+                                  await reanalyze(e);
+                                case 'share':
+                                  await share(e, ctx);
+                                case 'delete':
+                                  await removeVideo(e);
+                                case 'tag':
+                                  await editTags([e]);
+                                case 'select':
+                                  modes(manage: true);
+                                  pick(e);
+                              }
+                            },
+                            itemBuilder: (_) => [
+                                  if (tracked)
+                                    PopupMenuItem(
+                                        value: 'best',
+                                        child: Text(isBest
+                                            ? 'Clear best swing'
+                                            : 'Set as best swing')),
+                                  if (e.report?.clipName != null)
+                                    const PopupMenuItem(
+                                        value: 'tag', child: Text('Edit tags')),
+                                  if (clip != null) ...[
+                                    PopupMenuItem(
+                                        value: 'analyze',
+                                        child: Text(e.report == null
+                                            ? 'Analyze video'
+                                            : 'Reanalyze')),
+                                    const PopupMenuItem(
+                                        value: 'share',
+                                        child: Text('Share video')),
+                                    const PopupMenuItem(
+                                        value: 'delete',
+                                        child: Text('Delete video')),
+                                  ],
+                                  const PopupMenuItem(
+                                      value: 'select',
+                                      child: Text('Select multiple'))
+                                ])
+                    ]
+                  ]))));
+      if (home || choice) return row;
+      return Dismissible(
+          key: ValueKey(e.id),
+          direction: clip == null
+              ? DismissDirection.startToEnd
+              : DismissDirection.horizontal,
+          background: Align(
+              alignment: Alignment.centerLeft,
+              child: Icon(star ? Icons.star_border : Icons.star)),
+          secondaryBackground: const Align(
+              alignment: Alignment.centerRight, child: Icon(Icons.ios_share)),
+          confirmDismiss: (direction) async {
+            if (direction == DismissDirection.startToEnd) {
+              toggle(e.id);
+            } else if (clip != null) {
+              await share(e, ctx);
+            }
+            return false;
+          },
+          child: row);
+    });
+  }
+
   Future<void> removeVideo(Entry e) async {
     final ok = await showDialog<bool>(
         context: context,
@@ -171,9 +365,9 @@ class _SwingsState extends State<SwingsScreen> {
     }
   }
 
-  void toggle(String id) {
-    final next = {...stars};
-    if (!next.remove(id)) next.add(id);
+  void toggle(String id) =>
+      saveStars(stars.contains(id) ? ({...stars}..remove(id)) : {...stars, id});
+  void saveStars(Set<String> next) {
     try {
       final temp = File('${prefs.path}.tmp')
         ..writeAsStringSync(jsonEncode(next.toList()));
@@ -189,12 +383,13 @@ class _SwingsState extends State<SwingsScreen> {
     }
   }
 
-  Future<void> batch(List<Entry> videos) async {
+  Future<void> batch(List<Entry> videos, {bool subset = false}) async {
     final retry = await Navigator.push(
         context,
         MaterialPageRoute<String>(
             builder: (_) => BatchScreen(
                 items: videos,
+                subset: subset,
                 participant: widget.participant,
                 drills: widget.drills)));
     if (!mounted) return;
@@ -289,11 +484,8 @@ class _SwingsState extends State<SwingsScreen> {
     final videos = all.where((e) => e.clip != null).toList();
     final reports = all.where((e) => e.report != null);
     final history = reports.map((e) => e.report!).toList();
-    final focus = reports
-        .where((e) => e.report!.eligible)
-        .take(5)
-        .where((e) => e.report!.focusId != null)
-        .firstOrNull;
+    final plan = practicePlan(history, widget.drills);
+    final recent = history.where((r) => r.eligible).firstOrNull;
     final count = reports.map((e) => day(e.time)).toSet().length;
     final shown = home
         ? all.take(3).toList()
@@ -321,45 +513,81 @@ class _SwingsState extends State<SwingsScreen> {
                 tooltip: 'Settings',
                 icon: const Icon(Icons.tune),
                 onPressed: () => widget.go(4)),
-          if (!home && !comparing)
+          if (!home && !comparing && !managing) ...[
             IconButton(
                 tooltip: 'Edit tags',
                 icon: const Icon(Icons.sell_outlined),
-                onPressed: taggable.isEmpty
-                    ? null
-                    : () async {
-                        await Navigator.push(
-                            context,
-                            MaterialPageRoute<void>(
-                                builder: (_) => TagsScreen(taggable)));
-                        if (mounted) {
-                          club = 'Club';
-                          await load();
-                        }
-                      }),
+                onPressed: taggable.isEmpty ? null : () => editTags(taggable)),
+            IconButton(
+                tooltip: 'Select multiple',
+                icon: const Icon(Icons.checklist),
+                onPressed: () => modes(manage: true))
+          ],
           if (!home)
             TextButton(
-                onPressed: () => setState(() {
-                      comparing = !comparing;
-                      selected.clear();
-                    }),
-                child: Text(comparing ? 'Done' : 'Compare'))
+                onPressed: () => modes(compare: !comparing && !managing),
+                child: Text(comparing || managing ? 'Done' : 'Compare'))
         ]),
-        bottomNavigationBar: pair.isEmpty
-            ? null
-            : SafeArea(
-                top: false,
-                child: FilledButton(
-                    onPressed: pair.length != 2
-                        ? null
-                        : () => Navigator.push(
-                            context,
-                            MaterialPageRoute<void>(
-                                builder: (_) =>
-                                    Compare(pair.reversed.toList()))),
-                    child: Text(pair.length == 1
-                        ? 'Select another report'
-                        : 'Compare two swings'))),
+        bottomNavigationBar: managing
+            ? SafeArea(
+                child: Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                    Text('${pair.length} selected'),
+                    TextButton(
+                        onPressed: () => setState(() {
+                              if (shown.every((e) => selected.contains(e.id))) {
+                                selected.clear();
+                              } else {
+                                selected.addAll(shown.map((e) => e.id));
+                              }
+                            }),
+                        child: Text(shown.every((e) => selected.contains(e.id))
+                            ? 'Clear'
+                            : 'Select all')),
+                    IconButton(
+                        tooltip: 'Favorite selected',
+                        icon: const Icon(Icons.star_border),
+                        onPressed: pair.isEmpty
+                            ? null
+                            : () {
+                                saveStars({...stars, ...selected});
+                                modes();
+                              }),
+                    IconButton(
+                        tooltip: 'Tag selected',
+                        icon: const Icon(Icons.sell_outlined),
+                        onPressed: pair.isEmpty ||
+                                pair.any((e) => e.report?.clipName == null)
+                            ? null
+                            : () => editTags(pair)),
+                    IconButton(
+                        tooltip: 'Reanalyze selected',
+                        icon: const Icon(Icons.refresh),
+                        onPressed:
+                            pair.isEmpty || pair.any((e) => e.clip == null)
+                                ? null
+                                : () {
+                                    modes();
+                                    batch(pair, subset: true);
+                                  })
+                  ]))
+            : pair.isEmpty
+                ? null
+                : SafeArea(
+                    top: false,
+                    child: FilledButton(
+                        onPressed: pair.length != 2
+                            ? null
+                            : () => Navigator.push(
+                                context,
+                                MaterialPageRoute<void>(
+                                    builder: (_) =>
+                                        Compare(pair.reversed.toList()))),
+                        child: Text(pair.length == 1
+                            ? 'Select another report'
+                            : 'Compare two swings'))),
         body: failed
             ? Center(
                 child: TextButton(
@@ -412,18 +640,21 @@ class _SwingsState extends State<SwingsScreen> {
                                     label: const Text('Record or import'))
                               ])),
                       const SizedBox(height: 12),
-                      Card(
-                          child: ListTile(
-                              leading: const Icon(Icons.flag_outlined),
-                              title: Text(focus == null
-                                  ? 'Pick one drill'
-                                  : 'Review ${faultLabels[focus.report!.focusId]!.toLowerCase()}'),
-                              subtitle: Text(focus == null
-                                  ? 'Try it, then film another swing.'
-                                  : 'A recent swing has a drill to try.'),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () =>
-                                  focus == null ? widget.go(3) : open(focus))),
+                      if (plan != null)
+                        Card(
+                            child: ListTile(
+                                leading: const Icon(Icons.flag_outlined),
+                                title: Text('Next · ${plan.drill.name}'),
+                                subtitle: Text(plan.reason),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: () => widget.go(3))),
+                      if (recent != null)
+                        Card(
+                            child: ListTile(
+                                title: const Text('Tempo consistency'),
+                                subtitle: Text(consistency(recent, history)),
+                                onTap: () => open(reports
+                                    .firstWhere((e) => e.report == recent)))),
                       ProgressCard(
                           history,
                           (r) =>
@@ -434,7 +665,7 @@ class _SwingsState extends State<SwingsScreen> {
                             onPressed: () => widget.go(2),
                             child: const Text('All swings'))
                       ])
-                    ] else ...[
+                    ] else if (!managing) ...[
                       if (!comparing && videos.isNotEmpty)
                         Padding(
                             padding: const EdgeInsets.only(bottom: 12),
@@ -452,11 +683,19 @@ class _SwingsState extends State<SwingsScreen> {
                                 subtitle: const Text(
                                     'Older reports, unprocessed clips and retry notes'),
                                 children: [
+                              TextButton.icon(
+                                  onPressed: () =>
+                                      batch(unresolved, subset: true),
+                                  icon: const Icon(Icons.refresh),
+                                  label: Text(
+                                      'Retry these ${unresolved.length} videos')),
                               for (final e in unresolved)
                                 ListTile(
                                     title: Text(e.clip!.name),
                                     subtitle: Text(notes[e.clip!.name] ??
-                                        'No saved result from the latest checks. Select one swing from setup through finish.'),
+                                        (e.report == null
+                                            ? 'No analysis saved. Retry or select one full swing.'
+                                            : 'Older report with no saved failure reason. Retry with current tracking.')),
                                     trailing: const Icon(Icons.refresh),
                                     onTap: () => reanalyze(e))
                             ])),
@@ -484,7 +723,7 @@ class _SwingsState extends State<SwingsScreen> {
                           onChanged: (v) => setState(() => club = v!)),
                       Text(comparing
                           ? 'Select two reports to compare.'
-                          : 'Tap a thumbnail to replay or a time to open a report. Set a best swing to overlay compatible reports automatically.')
+                          : 'Tap ⋮ for Best Swing. Swipe right to star or left to share.')
                     ],
                     if (shown.isEmpty)
                       Padding(
@@ -501,110 +740,7 @@ class _SwingsState extends State<SwingsScreen> {
                               style: TextStyle(
                                   color: scheme.primary,
                                   fontWeight: FontWeight.bold))),
-                      for (final e in group)
-                        Card(
-                            child: Column(children: [
-                          ListTile(
-                              contentPadding:
-                                  const EdgeInsets.symmetric(horizontal: 10),
-                              leading: e.clip == null
-                                  ? const Icon(Icons.analytics_outlined)
-                                  : InkWell(
-                                      onTap: () => open(e, video: true),
-                                      child: Thumb(
-                                          key: ValueKey(
-                                              (e.clip!.path, e.report?.review?['analyzed_at'])),
-                                          report: e.report,
-                                          clip: e.clip!)),
-                              title: Text(
-                                  TimeOfDay.fromDateTime(e.time.toLocal())
-                                      .format(context)),
-                              subtitle: Text(
-                                  e.report == null
-                                      ? 'Video only'
-                                      : 'Tempo · ${tempoLabel(e.report!.tempoRatio)}',
-                                  style: TextStyle(
-                                      color: scheme.onSurfaceVariant)),
-                              trailing: IconButton(
-                                  tooltip: 'Favorite',
-                                  icon: Icon(
-                                      stars.contains(e.id) ? Icons.star : Icons.star_border,
-                                      color: scheme.primary),
-                                  onPressed: () => toggle(e.id)),
-                              onTap: () => open(e, video: filter == 'Videos')),
-                          if (!home &&
-                              !comparing &&
-                              e.clip != null &&
-                              benchmarkReady(e.report))
-                            Align(
-                                alignment: Alignment.centerLeft,
-                                child: TextButton.icon(
-                                    onPressed: () => chooseBest(e),
-                                    icon: Icon(
-                                        bestKey == BestSwing.key(e.report!)
-                                            ? Icons.emoji_events
-                                            : Icons.emoji_events_outlined),
-                                    label:
-                                        Text(bestKey == BestSwing.key(e.report!)
-                                            ? 'Best swing · Clear'
-                                            : bestKey == null
-                                                ? 'Set as best swing'
-                                                : 'Make best swing'))),
-                          if (!home)
-                            Row(children: [
-                              if (comparing && e.report != null)
-                                TextButton.icon(
-                                    onPressed: selected.length == 2 &&
-                                            !selected.contains(e.id)
-                                        ? null
-                                        : () => setState(() {
-                                              if (!selected.remove(e.id)) {
-                                                selected.add(e.id);
-                                              }
-                                            }),
-                                    icon: Icon(selected.contains(e.id)
-                                        ? Icons.check_box
-                                        : Icons.check_box_outline_blank),
-                                    label: const Text('Compare')),
-                              if (!comparing && e.clip != null)
-                                Flexible(
-                                    flex: 8,
-                                    child: TextButton.icon(
-                                        onPressed: () => reanalyze(e),
-                                        icon: const Icon(Icons.refresh),
-                                        label: Text(e.report == null
-                                            ? 'Analyze video'
-                                            : 'Reanalyze'))),
-                              const Spacer(),
-                              if (e.clip != null && !comparing)
-                                IconButton(
-                                    tooltip: 'Delete video',
-                                    onPressed: () => removeVideo(e),
-                                    icon: const Icon(Icons.delete_outline)),
-                              if (e.clip != null)
-                                Builder(
-                                    builder: (ctx) => IconButton(
-                                        tooltip: 'Share video',
-                                        icon: const Icon(Icons.ios_share),
-                                        onPressed: () async {
-                                          final box = ctx.findRenderObject()
-                                              as RenderBox;
-                                          try {
-                                            await shareClip(e.clip!,
-                                                origin: box.localToGlobal(
-                                                        Offset.zero) &
-                                                    box.size);
-                                          } catch (_) {
-                                            if (ctx.mounted) {
-                                              ScaffoldMessenger.of(ctx)
-                                                  .showSnackBar(const SnackBar(
-                                                      content: Text(
-                                                          'Sharing unavailable.')));
-                                            }
-                                          }
-                                        }))
-                            ])
-                        ]))
+                      for (final e in group) tile(e)
                     ]
                   ]));
   }
@@ -661,8 +797,8 @@ class _ThumbState extends State<Thumb> {
 
   @override
   Widget build(BuildContext context) => Container(
-      width: 78,
-      height: 54,
+      width: 96,
+      height: 64,
       decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
           borderRadius: BorderRadius.circular(12),
@@ -815,44 +951,3 @@ class Compare extends StatelessWidget {
         ]));
   }
 }
-
-class PracticeScreen extends StatelessWidget {
-  const PracticeScreen({super.key, required this.drills, required this.record});
-  final List<Drill> drills;
-  final ValueChanged<String?> record;
-  @override
-  Widget build(BuildContext context) => Scaffold(
-      appBar: AppBar(title: const Text('Practice')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        Text('Choose a focus',
-            style: Theme.of(context).textTheme.headlineMedium),
-        const Text(
-            'Pick one exercise, follow the instructions and film another swing.'),
-        const SizedBox(height: 16),
-        for (final id in faultIds)
-          Card(
-              child: ExpansionTile(
-                  title: Text(faultLabels[id] ?? id),
-                  subtitle: Text(focusHint(id)),
-                  children: [
-                TextButton.icon(
-                    onPressed: () => record(id),
-                    icon: const Icon(Icons.videocam_outlined),
-                    label: const Text('Record with this focus')),
-                for (final d in drills.where((d) => d.fault == id))
-                  ListTile(
-                      title: Text(d.name),
-                      subtitle: Text(
-                          '${d.difficulty} · ${d.equipment}\n${d.description}'))
-              ])),
-        FilledButton(
-            onPressed: () => record(null), child: const Text('Record a swing'))
-      ]));
-}
-
-String focusHint(String id) => switch (id) {
-      'head_sway' => 'How far your head shifts sideways.',
-      'early_extension' => 'How much higher your hips are at impact.',
-      'reverse_pivot' => 'Head shift relative to your hips at the top.',
-      _ => 'How much your spine angle changes.'
-    };
