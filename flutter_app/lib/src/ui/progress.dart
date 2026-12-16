@@ -101,7 +101,7 @@ class _Progress extends State<ProgressCard> {
                   'Latest session · ${MaterialLocalizations.of(context).formatMediumDate(date)}',
                   style: theme.textTheme.titleMedium),
               Text(
-                  '${last.length} timed swings${coverage.isEmpty ? "" : " · ${(100 * coverage.reduce((a, b) => a + b) / coverage.length).round()}% average tracking"}'),
+                  '${last.length} timed swings${coverage.isEmpty ? "" : " · ${(100 * coverage.reduce((a, b) => a + b) / coverage.length).round()}% average tracking from takeaway to impact"}'),
               if (focus != null)
                 ListTile(
                     contentPadding: EdgeInsets.zero,
