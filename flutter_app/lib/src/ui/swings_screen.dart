@@ -1,3 +1,5 @@
+import '../services/retry_notes.dart';
+import 'tags.dart';
 import 'batch_screen.dart';
 import '../services/batch_review.dart';
 export '../services/batch_review.dart' show Entry;
@@ -76,6 +78,7 @@ class _SwingsState extends State<SwingsScreen> {
     }
   }
 
+  Map<String, String> notes = {};
   bool failed = false;
   bool partial = false;
   @override
@@ -87,6 +90,7 @@ class _SwingsState extends State<SwingsScreen> {
   Future<void> load() async {
     try {
       final dir = await getApplicationDocumentsDirectory();
+      notes = await (await RetryNotes.local()).read();
       prefs = File('${dir.path}/favorites.json');
       try {
         if (await prefs.exists()) {
@@ -198,6 +202,7 @@ class _SwingsState extends State<SwingsScreen> {
                     widget.participant.handedness ??
                     Handedness.right)));
     if (!mounted || result == null) return;
+    notes.remove(clip.name);
     final updated = (clip: clip, id: e.id, report: result, time: e.time);
     setState(() =>
         entries = [for (final old in entries!) old.id == e.id ? updated : old]);
@@ -212,13 +217,28 @@ class _SwingsState extends State<SwingsScreen> {
                 ? Replay(e.clip!)
                 : SwingDetailScreen(
                     session: e.report!,
+                    onSaved: (r) {
+                      if (mounted) {
+                        setState(() => entries = [
+                              for (final old in entries!)
+                                old.id == e.id
+                                    ? (
+                                        id: e.id,
+                                        time: e.time,
+                                        clip: e.clip,
+                                        report: r
+                                      )
+                                    : old
+                            ]);
+                      }
+                    },
                     original:
                         e.report?.sourceId == null ? null : originals[e.id],
                     reanalyze: e.clip == null
                         ? null
                         : () {
                             Navigator.pop(context);
-                            reanalyze(e);
+                            reanalyze(entries!.firstWhere((v) => v.id == e.id));
                           },
                     path: e.clip?.path,
                     drills: widget.drills,
@@ -228,6 +248,11 @@ class _SwingsState extends State<SwingsScreen> {
   @override
   Widget build(BuildContext context) {
     final home = widget.home, all = entries ?? <Entry>[];
+    final unresolved = all
+        .where((e) =>
+            e.clip != null &&
+            (notes.containsKey(e.clip!.name) || e.report?.checked != true))
+        .toList();
     final videos = all.where((e) => e.clip != null).toList();
     final reports = all.where((e) => e.report != null);
     final history = reports.map((e) => e.report!).toList();
@@ -248,6 +273,7 @@ class _SwingsState extends State<SwingsScreen> {
                   _ => true
                 })
             .toList();
+    final taggable = shown.where((e) => e.report?.clipName != null).toList();
     final scheme = Theme.of(context).colorScheme;
     final groups = <String, List<Entry>>{};
     for (final e in shown) {
@@ -262,6 +288,22 @@ class _SwingsState extends State<SwingsScreen> {
                 tooltip: 'Settings',
                 icon: const Icon(Icons.tune),
                 onPressed: () => widget.go(4)),
+          if (!home && !comparing)
+            IconButton(
+                tooltip: 'Edit tags',
+                icon: const Icon(Icons.sell_outlined),
+                onPressed: taggable.isEmpty
+                    ? null
+                    : () async {
+                        await Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                                builder: (_) => TagsScreen(taggable)));
+                        if (mounted) {
+                          club = 'Club';
+                          await load();
+                        }
+                      }),
           if (!home)
             TextButton(
                 onPressed: () => setState(() {
@@ -369,6 +411,22 @@ class _SwingsState extends State<SwingsScreen> {
                                 onPressed: () => batch(videos),
                                 label:
                                     Text('Reanalyze all (${videos.length})'))),
+                      if (!comparing && unresolved.isNotEmpty)
+                        Card(
+                            child: ExpansionTile(
+                                title:
+                                    Text('Review ${unresolved.length} videos'),
+                                subtitle: const Text(
+                                    'Older reports, unprocessed clips and retry notes'),
+                                children: [
+                              for (final e in unresolved)
+                                ListTile(
+                                    title: Text(e.clip!.name),
+                                    subtitle: Text(notes[e.clip!.name] ??
+                                        'No saved result from the latest checks. Select one swing from setup through finish.'),
+                                    trailing: const Icon(Icons.refresh),
+                                    onTap: () => reanalyze(e))
+                            ])),
                       Wrap(spacing: 6, children: [
                         for (final name in [
                           'All',
@@ -615,13 +673,45 @@ class Compare extends StatelessWidget {
   final List<Entry> pair;
   @override
   Widget build(BuildContext context) {
-    Widget row(String title, String Function(SwingSession) value) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        child: Row(children: [
-          Expanded(child: Text(title)),
-          for (final e in pair)
-            Expanded(child: Text(value(e.report!), textAlign: TextAlign.center))
-        ]));
+    final a = pair.first.report!, b = pair.last.report!;
+    final sameView = a.view == b.view && a.view != 'Unknown';
+    final valid = a.eligible && b.eligible && a.handedness == b.handedness;
+    final sameClub = a.club == b.club && a.club != 'Club';
+    Widget row(String title, String Function(SwingSession) value,
+            {String? difference}) =>
+        Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(children: [
+              Row(children: [
+                Expanded(
+                    child: Text(title,
+                        style: Theme.of(context).textTheme.titleMedium)),
+                if (difference != null) Text(difference)
+              ]),
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                for (final (i, e) in pair.indexed)
+                  Expanded(
+                      child: Padding(
+                          padding: const EdgeInsets.only(right: 10, top: 5),
+                          child: Text(value(e.report!),
+                              style: TextStyle(
+                                  color: i == 0
+                                      ? const Color(0xffdcff78)
+                                      : const Color(0xff56caff)))))
+              ]),
+            ]));
+    String? delta(String id) {
+      final x = a.faults[id]?.value, y = b.faults[id]?.value;
+      if (!valid || !sameClub || x == null || y == null) return null;
+      final angle = id == 'loss_of_posture';
+      final d = (y - x) * (angle ? 1 : 100);
+      return '${d > 0 ? "+" : ""}${d.toStringAsFixed(1)} ${angle ? "°" : "pp"}';
+    }
+
+    final dt =
+        valid && !reviewTiming(a.tempoRatio) && !reviewTiming(b.tempoRatio)
+            ? b.tempoRatio! - a.tempoRatio!
+            : null;
     return Scaffold(
         appBar: AppBar(title: const Text('Compare swings')),
         body: ListView(padding: const EdgeInsets.all(16), children: [
@@ -629,25 +719,48 @@ class Compare extends StatelessWidget {
             ReviewPlayer([
               for (final e in pair) (path: e.clip!.path, report: e.report!)
             ]),
-          if (!comparable(pair.first.report!, pair.last.report!))
-            const Text(
-                'Unmatched setup or older analysis. Review the footage before drawing conclusions.'),
-          row('Setup', (r) => r.checked ? r.setup : 'Earlier report'),
+          if (!valid || !sameView || !sameClub)
+            Card(
+                child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(!valid
+                        ? 'Different analysis settings or calibration. Check both reports.'
+                        : !sameView
+                            ? 'Match the camera angles for movement comparisons.'
+                            : a.club == 'Club' || b.club == 'Club'
+                                ? 'Club tags missing. Use Edit tags in Library to compare movement changes.'
+                                : 'Different clubs. Compare movement with the same club.'))),
           row(
               'Recorded',
               (r) =>
                   '${day(r.timestamp)}\n${TimeOfDay.fromDateTime(r.timestamp.toLocal()).format(context)}'),
-          row('Tempo', (r) => tempoLabel(r.tempoRatio)),
+          if (dt != null)
+            Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Text(dt.abs() < .05
+                    ? 'Both swings had similar tempo ratios.'
+                    : dt > 0
+                        ? 'The later backswing took longer relative to its downswing.'
+                        : 'The later backswing took less time relative to its downswing.')),
+          row('Setup', (r) => r.checked ? r.setup : 'Earlier report'),
+          row('Tempo', (r) => tempoLabel(r.tempoRatio),
+              difference: dt == null
+                  ? null
+                  : '${dt > 0 ? "+" : ""}${dt.toStringAsFixed(1)}'),
           for (final id in faultIds)
-            ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                title: row(faultLabels[id] ?? id, (r) => reading(r, id)),
-                children: [Text(explanations[id]!)]),
-          const Text(
-              'Percentages use torso length at setup. Angles are in degrees.'),
+            if (a.supports(id) && b.supports(id) && a.checked && b.checked)
+              ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: row(faultLabels[id] ?? id, (r) => reading(r, id),
+                      difference: delta(id)),
+                  children: [Text(explanations[id]!)]),
+          if (sameView)
+            Text(a.view == 'Down the line'
+                ? 'Head movement requires face-on footage.'
+                : 'Hip rise and torso tilt require down-the-line footage.'),
           const Divider(),
           const Text(
-              'These are estimates. Compare swings filmed from the same angle with the same club. Different versions can measure differently.'),
+              'Changes are later minus earlier. Distances use torso length at setup. pp means percentage points. These are estimates.')
         ]));
   }
 }

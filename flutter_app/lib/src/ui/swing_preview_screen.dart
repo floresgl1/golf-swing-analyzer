@@ -1,3 +1,4 @@
+import '../services/retry_notes.dart';
 import 'dart:io';
 import '../analysis/reanalysis.dart';
 import '../services/swing_analyzer.dart';
@@ -187,6 +188,9 @@ class _SwingPreviewScreenState extends State<SwingPreviewScreen> {
           durationMs: length);
       await revisionStore(await getApplicationDocumentsDirectory())
           .append(revision);
+      try {
+        await (await RetryNotes.local()).set(saved.name, null);
+      } catch (_) {}
       if (mounted) Navigator.pop(context, revision);
     } on SwingAnalysisException catch (e) {
       problem(

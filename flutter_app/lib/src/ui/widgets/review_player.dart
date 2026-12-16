@@ -1,3 +1,5 @@
+import 'pose_lines.dart';
+import 'phase_editor.dart';
 import 'dart:io';
 import '../../analysis/reanalysis.dart';
 import 'dart:math' as math;
@@ -8,13 +10,20 @@ import '../../analysis/tracking.dart';
 import '../video_export.dart';
 
 typedef ReplaySource = ({SwingSession report, String path});
-const phaseNames = ['Address', 'Top', 'Impact', 'Finish'];
 
 int eventMs(SwingSession r, int event) =>
     r.checked ? r.sourceStartMs + (r.marks[event] * 1000 / r.fps!).round() : 0;
 
 class ReviewPlayer extends StatefulWidget {
-  const ReviewPlayer(this.clips, {super.key});
+  const ReviewPlayer(this.clips,
+      {super.key,
+      this.onEdit,
+      this.fullscreen = false,
+      this.initialMs,
+      this.initialGhost = false});
+  final bool fullscreen, initialGhost;
+  final int? initialMs;
+  final Future<void> Function(SwingSession)? onEdit;
   final List<ReplaySource> clips;
   @override
   State<ReviewPlayer> createState() => ReviewPlayerState();
@@ -40,6 +49,7 @@ class ReviewPlayerState extends State<ReviewPlayer> {
   @override
   void initState() {
     super.initState();
+    ghost = widget.initialGhost;
     load();
   }
 
@@ -62,7 +72,8 @@ class ReviewPlayerState extends State<ReviewPlayer> {
       }
       if (!mounted) return;
       if (end <= start) throw StateError('No overlap');
-      await seek(aligned ? eventMs(widget.clips.first.report, 0) : 0);
+      await seek(widget.initialMs ??
+          (aligned ? eventMs(widget.clips.first.report, 0) : 0));
       if (!mounted) return;
       players.first.addListener(tick);
       setState(() => ready = true);
@@ -140,29 +151,191 @@ class ReviewPlayerState extends State<ReviewPlayer> {
     super.dispose();
   }
 
-  Widget film(int n) {
-    final v = players[n], r = widget.clips[n].report;
-    return Expanded(
-        child: Center(
-            child: AspectRatio(
-                aspectRatio: v.value.aspectRatio,
-                child: Stack(fit: StackFit.expand, children: [
-                  VideoPlayer(v),
-                  if (r.checked && r.review?['joints'] != null)
-                    CustomPaint(
-                        painter: PoseLines(
-                            r,
-                            ((position + offset(n) - r.sourceStartMs) *
-                                    r.fps! /
-                                    1000)
-                                .round(),
-                            showPose,
-                            guide)),
-                ]))));
+  late final setups = widget.clips.map((e) => setupOf(e.report)).toList();
+  late final canAlign = players.length == 2 && setups.every((s) => s != null);
+  bool centered = true, ghost = false, editing = false, controls = true;
+  Offset shift = Offset.zero, baseShift = Offset.zero;
+  double zoom = 1, baseZoom = 1;
+  int frame(int n) {
+    final r = widget.clips[n].report;
+    return ((position + offset(n) - r.sourceStartMs) * r.fps! / 1000).round();
   }
 
+  Widget film(int n, {bool overlay = false}) {
+    final v = players[n], r = widget.clips[n].report;
+    return LayoutBuilder(builder: (context, box) {
+      final size = box.biggest;
+      final aspect = v.value.aspectRatio;
+      final setup = setups[n];
+      var width = math.min(size.width, size.height * aspect);
+      var origin =
+          Offset((size.width - width) / 2, (size.height - width / aspect) / 2);
+      if (canAlign && centered && setup != null) {
+        final scale = size.height * .64 / setup.height;
+        width = (r.review!["width"] as int).toDouble() * scale;
+        origin = Offset(size.width * .5, size.height * .5) - setup.hips * scale;
+      }
+      if (n == 1) {
+        final center = size.center(Offset.zero);
+        origin = center +
+            (origin - center) * zoom +
+            Offset(shift.dx * size.width, shift.dy * size.height);
+        width *= zoom;
+      }
+      final pane = ClipRect(
+          child: Stack(fit: StackFit.expand, children: [
+        Positioned(
+            left: origin.dx,
+            top: origin.dy,
+            width: width,
+            height: width / aspect,
+            child: Stack(fit: StackFit.expand, children: [
+              if (!overlay) VideoPlayer(v),
+              if (r.checked && r.review?['joints'] != null)
+                CustomPaint(
+                    painter: PoseLines(
+                        r, frame(n), showPose || overlay, guide && !overlay,
+                        color: n == 0 ? lime : blue)),
+            ]))
+      ]));
+      if (n != 1) return pane;
+      return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onScaleStart: (d) {
+            baseShift = d.localFocalPoint -
+                Offset(shift.dx * size.width, shift.dy * size.height);
+            baseZoom = zoom;
+          },
+          onScaleUpdate: (d) {
+            final delta = d.localFocalPoint - baseShift;
+            setState(() {
+              zoom = (baseZoom * d.scale).clamp(.6, 2.5);
+              shift = Offset((delta.dx / size.width).clamp(-.7, .7),
+                  (delta.dy / size.height).clamp(-.7, .7));
+            });
+          },
+          child: pane);
+    });
+  }
+
+  Widget get stage => ColoredBox(
+      color: Colors.black,
+      child: ghost
+          ? Stack(
+              fit: StackFit.expand, children: [film(0), film(1, overlay: true)])
+          : Row(children: [
+              for (int i = 0; i < players.length; i++) Expanded(child: film(i))
+            ]));
+
+  Widget modes() =>
+      Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
+        if (canAlign) ...[
+          FilterChip(
+              selected: centered,
+              label: const Text('Align'),
+              onSelected: (v) => setState(() {
+                    centered = v;
+                    shift = Offset.zero;
+                    zoom = 1;
+                  })),
+          FilterChip(
+              selected: ghost,
+              label: const Text('Ghost'),
+              onSelected: (v) => setState(() {
+                    ghost = v;
+                    if (v) {
+                      centered = true;
+                      showPose = true;
+                    }
+                  })),
+        ],
+        if (players.length == 2)
+          IconButton(
+              tooltip: 'Reset right video',
+              onPressed: () => setState(() {
+                    zoom = 1;
+                    shift = Offset.zero;
+                  }),
+              icon: const Icon(Icons.center_focus_strong)),
+        if (!widget.fullscreen)
+          IconButton(
+              tooltip: 'Full screen',
+              onPressed: () async {
+                await pause();
+                if (!mounted) return;
+                await Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                        builder: (ctx) => Scaffold(
+                            backgroundColor: Colors.black,
+                            body: SafeArea(
+                                child: RotatedBox(
+                                    quarterTurns:
+                                        MediaQuery.orientationOf(ctx) ==
+                                                Orientation.portrait
+                                            ? 1
+                                            : 0,
+                                    child: ReviewPlayer(widget.clips,
+                                        fullscreen: true,
+                                        initialMs: position,
+                                        initialGhost: ghost))))));
+              },
+              icon: const Icon(Icons.fullscreen))
+      ]);
+
+  Widget landscape(int step) => Stack(fit: StackFit.expand, children: [
+        GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() => controls = !controls),
+            child: stage),
+        if (controls) ...[
+          Align(
+              alignment: Alignment.topLeft,
+              child: IconButton.filled(
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close))),
+          Align(alignment: Alignment.topRight, child: modes()),
+          Align(
+              alignment: Alignment.bottomCenter,
+              child: ColoredBox(
+                  color: Colors.black54,
+                  child: Row(children: [
+                    IconButton(
+                        onPressed: () => seek(position - step),
+                        icon: const Icon(Icons.skip_previous)),
+                    IconButton(
+                        onPressed: toggle,
+                        icon: Icon(players.first.value.isPlaying
+                            ? Icons.pause
+                            : Icons.play_arrow)),
+                    IconButton(
+                        onPressed: () => seek(position + step),
+                        icon: const Icon(Icons.skip_next)),
+                    Expanded(child: SizedBox(height: 48, child: timeline())),
+                    if (aligned)
+                      IconButton(
+                          tooltip: 'Impact',
+                          onPressed: () => phase(2),
+                          icon: const Icon(Icons.golf_course)),
+                  ])))
+        ]
+      ]);
+  Widget timeline() => Slider(
+      min: start.toDouble(),
+      max: end.toDouble(),
+      value: position.toDouble(),
+      onChanged: (v) => setState(() => position = v.round()),
+      onChangeStart: (_) => pause(),
+      onChangeEnd: (v) => seek(v.round()));
   @override
   Widget build(BuildContext context) {
+    if (failed && widget.fullscreen) {
+      return Center(
+          child: TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Playback unavailable · Go back')));
+    }
     if (failed) {
       return const Text(
           'Replay unavailable. You can still review the measurements below.');
@@ -170,27 +343,22 @@ class ReviewPlayerState extends State<ReviewPlayer> {
     if (!ready) return const Center(child: LinearProgressIndicator());
     final r = widget.clips.first.report;
     final step = (1000 / (r.fps ?? 30).clamp(1, 480)).round();
+    if (widget.fullscreen) return landscape(step);
     return Column(children: [
       ClipRRect(
           borderRadius: BorderRadius.circular(16),
-          child: ColoredBox(
-              color: Colors.black,
-              child: SizedBox(
-                  height: MediaQuery.sizeOf(context).height * .40,
-                  child: Row(children: [
-                    for (int i = 0; i < players.length; i++) film(i)
-                  ])))),
-      if (players.length > 1)
-        Text(aligned
-            ? 'Synced at estimated impact · phase buttons follow left video'
-            : 'Synced from clip start · no shared impact marker'),
-      Slider(
-          min: start.toDouble(),
-          max: end.toDouble(),
-          value: position.toDouble(),
-          onChanged: (v) => setState(() => position = v.round()),
-          onChangeStart: (_) => pause(),
-          onChangeEnd: (v) => seek(v.round())),
+          child: SizedBox(
+              height: MediaQuery.sizeOf(context).height * .40, child: stage)),
+      if (players.length == 2)
+        Text(
+            aligned
+                ? 'Lime · earlier   /   Blue · later\nAligned at impact markers. Phase buttons follow lime.'
+                : 'Synced from clip start · no shared impact marker',
+            textAlign: TextAlign.center),
+      if (!editing) modes(),
+      if (players.length == 2)
+        const Text('Drag or pinch the blue side to adjust.'),
+      timeline(),
       Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           alignment: WrapAlignment.center,
@@ -201,7 +369,7 @@ class ReviewPlayerState extends State<ReviewPlayer> {
                 icon: const Icon(Icons.skip_previous)),
             IconButton.filled(
                 tooltip: 'Play or pause',
-                onPressed: toggle,
+                onPressed: editing ? null : toggle,
                 icon: Icon(players.first.value.isPlaying
                     ? Icons.pause
                     : Icons.play_arrow)),
@@ -224,7 +392,7 @@ class ReviewPlayerState extends State<ReviewPlayer> {
                 }),
             Text('  ${(position / 1000).toStringAsFixed(2)} s')
           ]),
-      if (aligned)
+      if (aligned && !editing)
         Wrap(alignment: WrapAlignment.center, children: [
           for (final (i, label) in phaseNames.indexed)
             TextButton(
@@ -233,18 +401,45 @@ class ReviewPlayerState extends State<ReviewPlayer> {
                     : () => phase(i),
                 child: Text(label))
         ]),
-      if (widget.clips.any((e) => e.report.review?['joints'] != null))
+      if (!editing &&
+          widget.clips.any((e) => e.report.review?['joints'] != null))
         Wrap(spacing: 8, children: [
           FilterChip(
               selected: showPose,
               label: const Text('Skeleton'),
-              onSelected: (v) => setState(() => showPose = v)),
+              onSelected: ghost ? null : (v) => setState(() => showPose = v)),
           FilterChip(
               selected: guide,
               label: const Text('Setup lines'),
               onSelected: (v) => setState(() => guide = v))
         ]),
-      if (aligned)
+      if (widget.onEdit != null && r.checked && r.frames != null) ...[
+        TextButton.icon(
+            icon: const Icon(Icons.edit_calendar),
+            label: Text(editing ? 'Cancel edits' : 'Adjust swing positions'),
+            onPressed: () async {
+              await pause();
+              if (!editing) await phase(2);
+              if (mounted) {
+                setState(() => editing = !editing);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted && editing) Scrollable.ensureVisible(context);
+                });
+              }
+            }),
+        if (editing)
+          PhaseEditor(
+              r: r,
+              currentFrame: frame(0).clamp(0, r.frames!.frameCount - 1),
+              jump: (f) => seek(r.sourceStartMs + (f * 1000 / r.fps!).round()),
+              save: widget.onEdit!),
+      ],
+      if (ghost)
+        const Text('Export uses side-by-side video with both skeletons.'),
+      if (aligned && !editing)
+        const Text('Impact is estimated unless manually marked.',
+            textAlign: TextAlign.center),
+      if (aligned && !editing)
         Builder(
             builder: (ctx) => TextButton.icon(
                 onPressed: exporting
@@ -276,7 +471,8 @@ class ReviewPlayerState extends State<ReviewPlayer> {
                                 report: e.report,
                                 start: a + offset(i)
                               )
-                          ], b - a, area, () => mounted);
+                          ], b - a, area, () => mounted,
+                              bones: showPose, lines: guide);
                         } catch (_) {
                           if (mounted) {
                             ScaffoldMessenger.of(this.context).showSnackBar(
@@ -291,77 +487,9 @@ class ReviewPlayerState extends State<ReviewPlayer> {
                 icon: const Icon(Icons.ios_share),
                 label: Text(exporting
                     ? 'Preparing video…'
-                    : 'Share silent video with tempo'))),
+                    : (showPose
+                        ? 'Share video with skeleton'
+                        : 'Share video with tempo')))),
     ]);
   }
-}
-
-class PoseLines extends CustomPainter {
-  PoseLines(this.r, this.frame, this.bones, this.lines);
-  final SwingSession r;
-  final int frame;
-  final bool bones, lines;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final m = r.review!, data = m['joints'] as List;
-    final w = m['width'] as int, h = m['height'] as int;
-    if (((w / h) / (size.width / size.height) - 1).abs() > .05) return;
-    Offset? point(int t, int j) {
-      if (t < 0 || t >= data.length || data[t] == null) return null;
-      final xy = data[t] as List;
-      final x = xy[2 * j] as num, y = xy[2 * j + 1] as num;
-      if (x < 0 || y < 0 || x > w || y > h) return null;
-      return Offset(x * size.width / w, y * size.height / h);
-    }
-
-    final paint = Paint()
-      ..color = const Color(0xffdcff78)
-      ..strokeWidth = 2.5
-      ..strokeCap = StrokeCap.round;
-    if (lines) {
-      final nose = point(r.marks.first, 12),
-          hip = point(r.marks.first, 2),
-          other = point(r.marks.first, 3);
-      final ref = Paint()
-        ..color = Colors.white70
-        ..strokeWidth = 1.5;
-      if (nose != null) {
-        canvas.drawLine(Offset(nose.dx, 0), Offset(nose.dx, size.height), ref);
-      }
-      if (hip != null && other != null) {
-        final y = (hip.dy + other.dy) / 2;
-        canvas.drawLine(Offset(0, y), Offset(size.width, y), ref);
-      }
-    }
-    if (!bones) return;
-    for (final edge in const [
-      (0, 1),
-      (0, 2),
-      (1, 3),
-      (2, 3),
-      (0, 4),
-      (1, 5),
-      (4, 6),
-      (5, 7),
-      (2, 8),
-      (3, 9),
-      (8, 10),
-      (9, 11),
-      (0, 12),
-      (1, 12)
-    ]) {
-      final a = point(frame, edge.$1), b = point(frame, edge.$2);
-      if (a != null && b != null) {
-        canvas.drawLine(a, b, paint);
-        canvas.drawCircle(b, 3, paint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(PoseLines old) =>
-      frame != old.frame ||
-      bones != old.bones ||
-      lines != old.lines ||
-      r != old.r;
 }
