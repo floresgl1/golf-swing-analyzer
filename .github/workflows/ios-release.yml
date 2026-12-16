@@ -16,7 +16,7 @@ jobs:
   release:
     runs-on: macos-latest
     steps:
-      - name: Check Apple processing for build 60
+      - name: Check Apple processing for build 63
         env:
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -101,7 +101,7 @@ jobs:
           puts "App number #{app}"
           10.times do |attempt|
             sleep 25 if attempt > 0
-            url = URI("https://api.appstoreconnect.apple.com/v1/builds?filter%5Bapp%5D=#{app}&filter%5Bversion%5D=60&include=buildBetaDetail,preReleaseVersion")
+            url = URI("https://api.appstoreconnect.apple.com/v1/builds?filter%5Bapp%5D=#{app}&filter%5Bversion%5D=63&include=buildBetaDetail,preReleaseVersion")
             answer = Net::HTTP.get_response(url,{"Authorization"=>"Bearer "+input+"."+enc.call(raw)})
             puts "Build lookup HTTP #{answer.code}"
             break unless answer.code == '200'
@@ -112,7 +112,7 @@ jobs:
             detail = info.fetch('included',[]).find{|x|x['type']=='buildBetaDetails'}
             internal = detail && detail['attributes']['internalBuildState']
             puts "Version #{info.fetch('included',[]).find{|x|x['type']=='preReleaseVersions'}.dig('attributes','version')}"
-            puts "Build 60 processing #{status}, internal #{internal}"
+            puts "Build 63 processing #{status}, internal #{internal}"
             break if internal=='IN_BETA_TESTING'
             break if ['INVALID','FAILED'].include?(status)
           end
