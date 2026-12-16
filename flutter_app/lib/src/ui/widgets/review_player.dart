@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'comparison.dart';
+export 'comparison.dart' show eventMs;
 import 'pose_lines.dart';
 import 'phase_editor.dart';
 import 'dart:io';
@@ -11,17 +14,30 @@ import '../video_export.dart';
 
 typedef ReplaySource = ({SwingSession report, String path});
 
-int eventMs(SwingSession r, int event) =>
-    r.checked ? r.sourceStartMs + (r.marks[event] * 1000 / r.fps!).round() : 0;
-
 class ReviewPlayer extends StatefulWidget {
   const ReviewPlayer(this.clips,
       {super.key,
       this.onEdit,
       this.fullscreen = false,
       this.initialMs,
-      this.initialGhost = false});
-  final bool fullscreen, initialGhost;
+      this.initialGhost = false,
+      this.best = false,
+      this.settings,
+      this.onClose});
+  final ValueChanged<ReviewPlayerState>? onClose;
+  final bool fullscreen, initialGhost, best;
+  final ({
+    bool dual,
+    bool sync,
+    bool centered,
+    bool rings,
+    double opacity,
+    Offset shift,
+    double zoom,
+    double speed,
+    bool guide,
+    bool bones
+  })? settings;
   final int? initialMs;
   final Future<void> Function(SwingSession)? onEdit;
   final List<ReplaySource> clips;
@@ -46,10 +62,64 @@ class ReviewPlayerState extends State<ReviewPlayer> {
       ? eventMs(widget.clips[n].report, 2) -
           eventMs(widget.clips.first.report, 2)
       : 0;
+  late final map =
+      PhaseMap(widget.clips.first.report, widget.clips.last.report);
+  late final canSync = players.length == 2 && aligned && map.valid;
+  bool sync = false, dual = false, rings = true;
+  double opacity = .55;
+  Timer? hide;
+  void scheduleHide() {
+    hide?.cancel();
+    if (widget.fullscreen && controls) {
+      hide = Timer(const Duration(seconds: 2), () {
+        if (mounted && players.first.value.isPlaying) {
+          setState(() => controls = false);
+        }
+      });
+    }
+  }
+
+  int targetAt(int n, int ms) => sync && n == 1 ? map.at(ms) : ms + offset(n);
+  void bounds() {
+    start = 0;
+    end = players.first.value.duration.inMilliseconds;
+    for (final (n, v) in players.indexed) {
+      final r = widget.clips[n].report;
+      final first = aligned ? r.sourceStartMs : 0;
+      final duration = v.value.duration.inMilliseconds;
+      final last = aligned
+          ? math.min(duration, first + (r.sourceDurationMs ?? duration))
+          : duration;
+      if (sync && n == 1) {
+        final inverse = PhaseMap(r, widget.clips.first.report);
+        start = math.max(start, inverse.at(first));
+        end = math.min(end, inverse.at(last));
+      } else {
+        start = math.max(start, first - offset(n));
+        end = math.min(end, last - offset(n));
+      }
+    }
+  }
+
+  double get otherSpeed =>
+      (speed * (sync ? map.rate(position) : 1)).clamp(.1, 4);
   @override
   void initState() {
     super.initState();
-    ghost = widget.initialGhost;
+    ghost = widget.initialGhost && canAlign;
+    final opts = widget.settings;
+    sync = opts?.sync ?? canSync;
+    if (opts != null) {
+      dual = opts.dual;
+      centered = opts.centered;
+      rings = opts.rings;
+      opacity = opts.opacity;
+      shift = opts.shift;
+      zoom = opts.zoom;
+      speed = opts.speed;
+      guide = opts.guide;
+      showPose = opts.bones;
+    }
     load();
   }
 
@@ -57,16 +127,8 @@ class ReviewPlayerState extends State<ReviewPlayer> {
     try {
       await Future.wait(players.map((v) => v.initialize()));
       if (!mounted) return;
-      end = players.first.value.duration.inMilliseconds;
-      for (final (n, v) in players.indexed) {
-        final report = widget.clips[n].report;
-        final duration = v.value.duration.inMilliseconds;
-        final first = aligned ? report.sourceStartMs : 0;
-        final last = aligned
-            ? math.min(duration, first + (report.sourceDurationMs ?? duration))
-            : duration;
-        start = math.max(start, first - offset(n));
-        end = math.min(end, last - offset(n));
+      bounds();
+      for (final v in players) {
         await v.setVolume(0);
         await v.setPlaybackSpeed(speed);
       }
@@ -89,6 +151,8 @@ class ReviewPlayerState extends State<ReviewPlayer> {
     final ms = v.position.inMilliseconds.clamp(start, end);
     if (ms >= end && players.any((p) => p.value.isPlaying)) {
       pause();
+    } else if (ms >= end && !controls) {
+      controls = true;
     }
     if (players.length == 2 &&
         v.isPlaying &&
@@ -96,8 +160,10 @@ class ReviewPlayerState extends State<ReviewPlayer> {
         !v.isBuffering &&
         ms < end) {
       final other = players.last;
-      final target = ms + offset(1);
-      if ((other.value.position.inMilliseconds - target).abs() > 140) {
+      final target = targetAt(1, ms);
+      final rate = (speed * (sync ? map.rate(ms) : 1)).clamp(.1, 4.0);
+      if (other.value.playbackSpeed != rate) other.setPlaybackSpeed(rate);
+      if ((other.value.position.inMilliseconds - target).abs() > 65) {
         correcting = true;
         other
             .seekTo(Duration(milliseconds: target))
@@ -108,6 +174,8 @@ class ReviewPlayerState extends State<ReviewPlayer> {
   }
 
   Future<void> pause() async {
+    hide?.cancel();
+    if (mounted && !controls) setState(() => controls = true);
     await Future.wait(players.map((v) => v.pause()));
   }
 
@@ -124,7 +192,7 @@ class ReviewPlayerState extends State<ReviewPlayer> {
       position = ms.clamp(start, end);
       await Future.wait([
         for (final (n, v) in players.indexed)
-          v.seekTo(Duration(milliseconds: position + offset(n)))
+          v.seekTo(Duration(milliseconds: targetAt(n, position)))
       ]);
     } finally {
       busy = false;
@@ -139,11 +207,16 @@ class ReviewPlayerState extends State<ReviewPlayer> {
       return;
     }
     await seek(position >= end - 10 ? start : position);
-    if (mounted) await Future.wait(players.map((v) => v.play()));
+    if (!mounted) return;
+    if (players.length == 2) await players.last.setPlaybackSpeed(otherSpeed);
+    if (!mounted) return;
+    await Future.wait(players.map((v) => v.play()));
+    if (mounted) scheduleHide();
   }
 
   @override
   void dispose() {
+    hide?.cancel();
     players.first.removeListener(tick);
     for (final v in players) {
       v.dispose();
@@ -151,14 +224,26 @@ class ReviewPlayerState extends State<ReviewPlayer> {
     super.dispose();
   }
 
-  late final setups = widget.clips.map((e) => setupOf(e.report)).toList();
-  late final canAlign = players.length == 2 && setups.every((s) => s != null);
+  late final bodies = Body.pair(reports);
+  late final canAlign = players.length == 2 && bodies.length == 2;
+  late final fit = Framing(bodies);
+  late final reports = widget.clips.map((c) => c.report).toList();
+  bool get confident =>
+      canAlign &&
+      sync &&
+      centered &&
+      shift == Offset.zero &&
+      zoom == 1 &&
+      compatible(reports.first, reports.last) &&
+      reports.first.view != 'Unknown' &&
+      reports.first.view == reports.last.view &&
+      reports.every((r) => (r.review?['coverage'] as num? ?? 0) >= .85);
   bool centered = true, ghost = false, editing = false, controls = true;
   Offset shift = Offset.zero, baseShift = Offset.zero;
   double zoom = 1, baseZoom = 1;
   int frame(int n) {
     final r = widget.clips[n].report;
-    return ((position + offset(n) - r.sourceStartMs) * r.fps! / 1000).round();
+    return ((targetAt(n, position) - r.sourceStartMs) * r.fps! / 1000).round();
   }
 
   Widget film(int n, {bool overlay = false}) {
@@ -166,14 +251,14 @@ class ReviewPlayerState extends State<ReviewPlayer> {
     return LayoutBuilder(builder: (context, box) {
       final size = box.biggest;
       final aspect = v.value.aspectRatio;
-      final setup = setups[n];
+
       var width = math.min(size.width, size.height * aspect);
       var origin =
           Offset((size.width - width) / 2, (size.height - width / aspect) / 2);
-      if (canAlign && centered && setup != null) {
-        final scale = size.height * .64 / setup.height;
-        width = (r.review!["width"] as int).toDouble() * scale;
-        origin = Offset(size.width * .5, size.height * .5) - setup.hips * scale;
+      if (canAlign && centered) {
+        final box = fit.rect(n, size);
+        origin = box.topLeft;
+        width = box.width;
       }
       if (n == 1) {
         final center = size.center(Offset.zero);
@@ -191,11 +276,15 @@ class ReviewPlayerState extends State<ReviewPlayer> {
             height: width / aspect,
             child: Stack(fit: StackFit.expand, children: [
               if (!overlay) VideoPlayer(v),
+              if (overlay && dual)
+                Opacity(opacity: opacity, child: VideoPlayer(v)),
               if (r.checked && r.review?['joints'] != null)
                 CustomPaint(
                     painter: PoseLines(
                         r, frame(n), showPose || overlay, guide && !overlay,
-                        color: n == 0 ? lime : blue)),
+                        color: n == 0
+                            ? lime
+                            : blue.withValues(alpha: overlay ? opacity : 1))),
             ]))
       ]));
       if (n != 1) return pane;
@@ -219,10 +308,17 @@ class ReviewPlayerState extends State<ReviewPlayer> {
   }
 
   Widget get stage => ColoredBox(
-      color: Colors.black,
+      color: ghost ? const Color(0xff0a1b17) : Colors.black,
       child: ghost
-          ? Stack(
-              fit: StackFit.expand, children: [film(0), film(1, overlay: true)])
+          ? Stack(fit: StackFit.expand, children: [
+              film(0),
+              film(1, overlay: true),
+              if (confident && rings)
+                IgnorePointer(
+                    child: CustomPaint(
+                        painter:
+                            Differences(reports, [frame(0), frame(1)], fit)))
+            ])
           : Row(children: [
               for (int i = 0; i < players.length; i++) Expanded(child: film(i))
             ]));
@@ -235,6 +331,7 @@ class ReviewPlayerState extends State<ReviewPlayer> {
               label: const Text('Align'),
               onSelected: (v) => setState(() {
                     centered = v;
+                    if (!v) ghost = false;
                     shift = Offset.zero;
                     zoom = 1;
                   })),
@@ -276,9 +373,32 @@ class ReviewPlayerState extends State<ReviewPlayer> {
                                             ? 1
                                             : 0,
                                     child: ReviewPlayer(widget.clips,
-                                        fullscreen: true,
+                                        fullscreen: true, onClose: (state) {
+                                      if (!mounted) return;
+                                      setState(() {
+                                        shift = state.shift;
+                                        zoom = state.zoom;
+                                        ghost = state.ghost;
+                                        centered = state.centered;
+                                        showPose = state.showPose;
+                                      });
+                                      seek(state.position);
+                                    },
                                         initialMs: position,
-                                        initialGhost: ghost))))));
+                                        initialGhost: ghost,
+                                        best: widget.best,
+                                        settings: (
+                                          dual: dual,
+                                          sync: sync,
+                                          centered: centered,
+                                          rings: rings,
+                                          opacity: opacity,
+                                          shift: shift,
+                                          zoom: zoom,
+                                          speed: speed,
+                                          guide: guide,
+                                          bones: showPose
+                                        )))))));
               },
               icon: const Icon(Icons.fullscreen))
       ]);
@@ -286,14 +406,20 @@ class ReviewPlayerState extends State<ReviewPlayer> {
   Widget landscape(int step) => Stack(fit: StackFit.expand, children: [
         GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () => setState(() => controls = !controls),
+            onTap: () {
+              setState(() => controls = !controls);
+              scheduleHide();
+            },
             child: stage),
         if (controls) ...[
           Align(
               alignment: Alignment.topLeft,
               child: IconButton.filled(
                   tooltip: 'Close',
-                  onPressed: () => Navigator.pop(context),
+                  onPressed: () {
+                    widget.onClose?.call(this);
+                    Navigator.pop(context);
+                  },
                   icon: const Icon(Icons.close))),
           Align(alignment: Alignment.topRight, child: modes()),
           Align(
@@ -348,16 +474,19 @@ class ReviewPlayerState extends State<ReviewPlayer> {
       ClipRRect(
           borderRadius: BorderRadius.circular(16),
           child: SizedBox(
-              height: MediaQuery.sizeOf(context).height * .40, child: stage)),
+              height: MediaQuery.sizeOf(context).height * .40,
+              child: ghost
+                  ? Center(child: AspectRatio(aspectRatio: 1, child: stage))
+                  : stage)),
       if (players.length == 2)
         Text(
             aligned
-                ? 'Lime · earlier   /   Blue · later\nAligned at impact markers. Phase buttons follow lime.'
+                ? (widget.best
+                    ? 'Lime · best swing   /   Blue · selected'
+                    : 'Lime · earlier   /   Blue · later')
                 : 'Synced from clip start · no shared impact marker',
             textAlign: TextAlign.center),
       if (!editing) modes(),
-      if (players.length == 2)
-        const Text('Drag or pinch the blue side to adjust.'),
       timeline(),
       Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -401,6 +530,52 @@ class ReviewPlayerState extends State<ReviewPlayer> {
                     : () => phase(i),
                 child: Text(label))
         ]),
+      if (players.length == 2) const Text('Drag or pinch blue to adjust.'),
+      if (canSync)
+        FilterChip(
+            label: Text(sync ? 'Phase sync' : 'Impact only'),
+            selected: sync,
+            onSelected: (v) async {
+              if (busy) return;
+              await pause();
+              if (!mounted) return;
+              setState(() {
+                sync = v;
+                bounds();
+              });
+              await seek(position);
+            }),
+      if (canSync)
+        Text(
+            sync
+                ? 'Both swings follow the lime phase markers.'
+                : 'Original timing, aligned at impact.',
+            textAlign: TextAlign.center),
+      if (ghost) ...[
+        Row(children: [
+          const Text('Blue opacity'),
+          Expanded(
+              child: Slider(
+                  min: .1,
+                  max: 1,
+                  value: opacity,
+                  onChanged: (x) => setState(() => opacity = x)))
+        ]),
+        Wrap(spacing: 8, children: [
+          FilterChip(
+              label: const Text('Both videos'),
+              selected: dual,
+              onSelected: (v) => setState(() => dual = v)),
+          if (confident)
+            FilterChip(
+                label: const Text('Differences'),
+                selected: rings,
+                onSelected: (v) => setState(() => rings = v)),
+        ]),
+        if (confident && rings)
+          const Text(
+              'Amber rings show sustained joint offsets in the camera view.'),
+      ],
       if (!editing &&
           widget.clips.any((e) => e.report.review?['joints'] != null))
         Wrap(spacing: 8, children: [
@@ -434,10 +609,11 @@ class ReviewPlayerState extends State<ReviewPlayer> {
               jump: (f) => seek(r.sourceStartMs + (f * 1000 / r.fps!).round()),
               save: widget.onEdit!),
       ],
-      if (ghost)
-        const Text('Export uses side-by-side video with both skeletons.'),
       if (aligned && !editing)
         const Text('Impact is estimated unless manually marked.',
+            textAlign: TextAlign.center),
+      if (ghost && dual)
+        const Text('The shared video will include both recordings.',
             textAlign: TextAlign.center),
       if (aligned && !editing)
         Builder(
@@ -452,27 +628,39 @@ class ReviewPlayerState extends State<ReviewPlayer> {
                           await pause();
                           final a = math.max(
                               start,
-                              [
-                                    for (final (i, e) in widget.clips.indexed)
-                                      eventMs(e.report, 0) - offset(i)
-                                  ].reduce(math.min) -
-                                  350);
+                              sync
+                                  ? map.a.first - 350
+                                  : [
+                                        for (final (i, e)
+                                            in widget.clips.indexed)
+                                          eventMs(e.report, 0) - offset(i)
+                                      ].reduce(math.min) -
+                                      350);
                           final b = math.min(
                               end,
-                              [
-                                    for (final (i, e) in widget.clips.indexed)
-                                      eventMs(e.report, 3) - offset(i)
-                                  ].reduce(math.max) +
-                                  350);
+                              sync
+                                  ? map.a.last + 350
+                                  : [
+                                        for (final (i, e)
+                                            in widget.clips.indexed)
+                                          eventMs(e.report, 3) - offset(i)
+                                      ].reduce(math.max) +
+                                      350);
                           await exportReview([
                             for (final (i, e) in widget.clips.indexed)
                               (
                                 path: e.path,
                                 report: e.report,
-                                start: a + offset(i)
+                                start: targetAt(i, a)
                               )
                           ], b - a, area, () => mounted,
-                              bones: showPose, lines: guide);
+                              bones: showPose,
+                              lines: guide,
+                              phase: sync ? map : null,
+                              ghost: ghost
+                                  ? GhostExport(fit, shift, zoom, opacity, dual,
+                                      confident && rings)
+                                  : null);
                         } catch (_) {
                           if (mounted) {
                             ScaffoldMessenger.of(this.context).showSnackBar(
@@ -487,9 +675,11 @@ class ReviewPlayerState extends State<ReviewPlayer> {
                 icon: const Icon(Icons.ios_share),
                 label: Text(exporting
                     ? 'Preparing video…'
-                    : (showPose
-                        ? 'Share video with skeleton'
-                        : 'Share video with tempo')))),
+                    : ghost
+                        ? 'Share ghost video'
+                        : (showPose
+                            ? 'Share video with skeleton'
+                            : 'Share video with tempo')))),
     ]);
   }
 }

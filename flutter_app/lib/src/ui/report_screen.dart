@@ -24,6 +24,7 @@ class ReportScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SwingDetailScreen(
       session: analysis.session,
+      fresh: true,
       previous: comparison?.previousSession,
       drills: drills,
       record: record,
