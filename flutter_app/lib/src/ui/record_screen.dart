@@ -119,6 +119,16 @@ class _RecordScreenState extends State<RecordScreen> {
           context,
           MaterialPageRoute<void>(
               builder: (_) => RangeScreen(
+                  cameras: widget.cameras,
+                  initialZoom: _zoom,
+                  onZoom: (v, max) {
+                    if (mounted) {
+                      setState(() {
+                        _zoom = v;
+                        _maxZoom = max;
+                      });
+                    }
+                  },
                   camera: _controller!,
                   initialView: view,
                   focus: _targeting,

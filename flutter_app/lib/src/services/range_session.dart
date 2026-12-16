@@ -124,7 +124,7 @@ String feedback(SwingSession s) {
   return '$tempo Check your finish in the replay.';
 }
 
-Future<({bool ok, String message})> saveRangeRep(File raw,
+Future<({bool ok, SwingSession? report, String message})> saveRangeRep(File raw,
     SwingAnalyzer analyzer, String view, String club, String? focus) async {
   final store = await ClipStore.forApp();
   final dir = await getApplicationDocumentsDirectory();
@@ -141,6 +141,7 @@ Future<({bool ok, String message})> saveRangeRep(File raw,
     await (await RetryNotes.local()).set(clip.name, e.reason ?? e.message);
     return (
       ok: false,
+      report: null,
       message:
           'Clip saved for review. Keep your whole swing in frame and swing after the cue.'
     );
@@ -172,10 +173,11 @@ Future<({bool ok, String message})> saveRangeRep(File raw,
   final clip = await store.retain(output.path);
   if (clip == null) throw const FileSystemException("Recording missing");
   try {
+    r = linkCapture(r, clip.name, null);
     await SwingHistoryStore(File('${dir.path}/swing_history.jsonl'),
             legacyFile: File('${dir.path}/swing_history.json'),
             participantId: analyzer.participantId)
-        .append(linkCapture(r, clip.name, null));
+        .append(r);
   } finally {
     for (final temp in [raw, trimmed]) {
       try {
@@ -184,5 +186,5 @@ Future<({bool ok, String message})> saveRangeRep(File raw,
     }
   }
   BetaMetrics.instance.count(BetaEvent.completed);
-  return (ok: true, message: feedback(r));
+  return (ok: true, report: r, message: feedback(r));
 }
